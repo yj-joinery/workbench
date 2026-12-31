@@ -236,8 +236,8 @@ function period(pass){
   const unpaid = sum(list(S.time).filter(x => test(x.date)), x => x.hours);
   hours += unpaid;
   const spends = overheads(pass), tools = sum(spends, offEarnings);
-  earned -= tools; rated -= tools;
-  return {earned, tools, hours, unpaid, bigHours, rate: hours-waiting+bigRated > 0 ? Math.round(rated/(hours-waiting+bigRated)) : null};
+  const per = n => hours-waiting+bigRated > 0 ? Math.round(n/(hours-waiting+bigRated)) : null;
+  return {earned, tools, net: earned-tools, hours, unpaid, bigHours, rate: per(rated), netRate: per(rated-tools)};
 }
 const timeKind = x => x.type==='quote' ? 'Quote' : 'Admin';
 const dayName = iso => at(iso).getUTCDay()===6 ? 'Motzei Shabbos' : at(iso).toLocaleDateString('en-GB',{weekday:'long',timeZone:'UTC'});
@@ -622,8 +622,7 @@ function diaryDay(d){
   return done.map(j => entry(`data-job="${esc(j.id)}"`, esc(labelOf(j)), j.kind!=='big' && j.hours ? hrs(j.hours) : '', calc(j).priced ? gbp(calc(j).earned) : '<span class="need">Price?</span>', tickFor(j))).join('')
     + big.map(j => { const h = sum(j.log.filter(x => x.date===d), x => x.hours), parts = shares(j);
         return entry(`data-job="${esc(j.id)}"`, esc(labelOf(j))+(parts?' <small>big job</small>':''), hrs(h), parts ? gbp(sum(parts.filter(x => x.date===d), x => x.earned)) : '<small>big job</small>', parts && parts[parts.length-1].date===d ? tickFor(j) : undefined); }).join('')
-    + other.map(x => entry(`data-time="${esc(x.id)}"`, esc([timeKind(x), labelOf(x)].filter(Boolean).join(': ')), hrs(x.hours), '<small>unpaid</small>')).join('')
-    + overheads(x => x===d).map(m => entry(`data-money="${esc(m.id)}"`, esc([offName(m), m.note].filter(Boolean).join(': ')), '', gbp(-offEarnings(m)))).join('');
+    + other.map(x => entry(`data-time="${esc(x.id)}"`, esc([timeKind(x), labelOf(x)].filter(Boolean).join(': ')), hrs(x.hours), '<small>unpaid</small>')).join('');
 }
 function home(){
   const t = today(), start = cfg().startDate, first = weeksTo(start);
@@ -634,10 +633,9 @@ function home(){
     .filter(x => since(x.d));
   const waiting = list(S.jobs).filter(j => !priced(j)).length;
   return homeBookings() + `<section class="card week"><div class="weeknav"><button class="arrow" data-week="-1" aria-label="Week before" ${S.week<=first?'disabled':''}>‹</button><div><div class="heb" dir="auto">${esc(name)}</div><div class="muted">${dShort(since(sun)?sun:start)} to ${dShort(sat)}${sat.slice(0,4)===t.slice(0,4)?'':' '+sat.slice(0,4)}</div><div class="weeklinks"><button class="link" data-act="jump">Go to date</button>${S.week!==Math.max(0,first)?'<button class="link" data-act="thisWeek">This week</button>':''}</div></div><button class="arrow" data-week="1" aria-label="Week after">›</button></div>
-    <div class="figs"><div><b>${gbp(w.earned)}</b><span>${w.tools ? 'after overheads' : 'earned in the week'}</span></div><div><b>${hrs(w.hours)}</b><span>worked${w.unpaid?', '+hrs(w.unpaid)+' unpaid':''}${w.bigHours?', + '+hrs(w.bigHours)+' big job':''}</span></div><div><b>${w.rate==null?'–':gbp(w.rate)}</b><span>an hour</span></div></div>
-    ${w.tools ? `<p class="small muted" style="margin:0 0 8px">${gbp(w.earned+w.tools)} earned, less ${gbp(w.tools)} overheads.</p>` : ''}
+    <div class="figs"><div><b>${gbp(w.earned)}</b><span>earned in the week</span></div><div><b>${hrs(w.hours)}</b><span>worked${w.unpaid?', '+hrs(w.unpaid)+' unpaid':''}${w.bigHours?', + '+hrs(w.bigHours)+' big job':''}</span></div><div><b>${w.rate==null?'–':gbp(w.rate)}</b><span>an hour</span></div></div>
     ${days.map(({d,p,rows}) => `<button class="dayhead${d===t?' today':''}${d===S.picked?' picked':''}" data-day="${d}"><span>${dayName(d)} <small>${dShort(d)}</small></span><span>${p.hours||p.bigHours||p.earned?[p.hours?hrs(p.hours):'', p.bigHours?'+'+hrs(p.bigHours):'', gbp(p.earned)].filter(Boolean).join(' · '):'<small>nothing yet</small>'}</span></button>${rows}`).join('')}
-    <div class="small muted" style="padding-top:10px;border-top:1px solid var(--line)">${esc(mName(monthOf).split(' ')[0])} so far: ${gbp(m.earned)}${m.tools?' after overheads':''}, ${hrs(m.hours)}${m.bigHours?' + '+hrs(m.bigHours)+' big job':''}${m.rate==null?'':', '+gbp(m.rate)+' an hour'}</div><button class="link" data-dl="week">Download this week</button></section>
+    <div class="small muted" style="padding-top:10px;border-top:1px solid var(--line)">${esc(mName(monthOf).split(' ')[0])} so far: ${gbp(m.earned)}, ${hrs(m.hours)}${m.bigHours?' + '+hrs(m.bigHours)+' big job':''}${m.rate==null?'':', '+gbp(m.rate)+' an hour'}</div><button class="link" data-dl="week">Download this week</button></section>
   <div class="actions grid"><button class="btn primary" data-act="newJob">New job</button><button class="btn" data-act="time">Quote or admin</button><button class="btn" data-act="paid">Got paid</button><button class="btn" data-act="out">Add spending</button><button class="btn" data-act="mats" style="grid-column:1/-1">Materials for customers</button></div>
   ${waiting ? `<button class="btn" data-goto="noprice" style="width:100%;margin-bottom:12px">${waiting} ${waiting===1?'job needs':'jobs need'} a price</button>` : ''}
   ${moneyCheck()}`;
@@ -733,22 +731,20 @@ function jobs(){
   if (open.length) h += `<div class="month"><h2>In progress</h2></div><section class="card">${open.map(jobRow).join('')}</section>`;
   if (f!=='all' && whole.length) h += `<div class="month"><h2>Finished big jobs</h2></div><section class="card">${whole.map(jobRow).join('')}</section>`;
   const extra = f==='all' ? list(S.time).filter(x => since(x.date)) : [];
-  const tools = f==='all' ? overheads(() => true) : [];
-  const months = [...new Set([...dated.map(j => calc(j).on.slice(0,7)), ...[...extra, ...tools, ...worked].map(x => x.date.slice(0,7))])].sort().reverse();
+  const months = [...new Set([...dated.map(j => calc(j).on.slice(0,7)), ...[...extra, ...worked].map(x => x.date.slice(0,7))])].sort().reverse();
   for (const ym of months) {
     const inM = dated.filter(j => calc(j).on.startsWith(ym)), t = period(d => d.startsWith(ym));
     h += `<div class="month"><h2>${mName(ym)}</h2><span class="small muted">${f==='all' ? `${dayLine(t)}${t.rate==null?'':' · '+gbp(t.rate)+'/h'}` : ''}</span></div>`;
     const times = extra.filter(x => x.date.startsWith(ym));
-    const spends = tools.filter(x => x.date.startsWith(ym));
-    const allDays = [...new Set([...inM.map(j => calc(j).on), ...times.map(x => x.date), ...spends.map(x => x.date), ...worked.filter(x => x.date.startsWith(ym)).map(x => x.date)])].sort().reverse();
+    const allDays = [...new Set([...inM.map(j => calc(j).on), ...times.map(x => x.date), ...worked.filter(x => x.date.startsWith(ym)).map(x => x.date)])].sort().reverse();
     for (const wk of [...new Set(allDays.map(saturday))]) {
-      h += `<section class="card"><div class="wk" dir="auto">${esc(weekName(wk))}</div>${allDays.filter(d => saturday(d)===wk).map(d => `<button class="dayhead" data-day="${d}"><span>${at(d).getUTCDay()===6 ? dayName(d) : dayName(d).slice(0,3)} ${dShort(d)}</span><span>${dayLine(period(x => x===d))}</span></button>${inM.filter(j => calc(j).on===d).map(jobRow).join('')}${worked.filter(x => x.date===d).map(x => shareRow(x.j, d)).join('')}${times.filter(x => x.date===d).map(timeRow).join('')}${spends.filter(x => x.date===d).map(offRow).join('')}`).join('')}</section>`;
+      h += `<section class="card"><div class="wk" dir="auto">${esc(weekName(wk))}</div>${allDays.filter(d => saturday(d)===wk).map(d => `<button class="dayhead" data-day="${d}"><span>${at(d).getUTCDay()===6 ? dayName(d) : dayName(d).slice(0,3)} ${dShort(d)}</span><span>${dayLine(period(x => x===d))}</span></button>${inM.filter(j => calc(j).on===d).map(jobRow).join('')}${worked.filter(x => x.date===d).map(x => shareRow(x.j, d)).join('')}${times.filter(x => x.date===d).map(timeRow).join('')}`).join('')}</section>`;
     }
   }
   const bought = all.filter(j => j.kind==='mats' && !calc(j).on);
   if (bought.length) h += `<div class="month"><h2>Materials for customers</h2></div><section class="card">${bought.map(jobRow).join('')}</section>`;
   if (old.length) h += `<div class="month"><h2>Owed from your spreadsheets</h2></div><section class="card">${old.map(jobRow).join('')}</section>`;
-  if (!all.length && !extra.length && !tools.length) h += `<p class="muted">${f==='all'?'No jobs yet. Add your first one with New job.':'Nothing here yet.'}</p>`;
+  if (!all.length && !extra.length) h += `<p class="muted">${f==='all'?'No jobs yet. Add your first one with New job.':'Nothing here yet.'}</p>`;
   else h += `<div class="actions"><button class="btn" data-dl="jobs">Download this list</button></div>`;
   return h;
 }
@@ -823,7 +819,7 @@ function moneyView(){
   </section>
   <div class="actions"><button class="btn" data-act="catList">Edit categories</button></div>
   ${rows.length && S.dl ? `<div class="actions"><button class="btn" data-dl="budget" data-month="${ym}">Download ${all?'all of it':mName(ym)}</button></div>` : ''}
-  <p class="small muted" style="margin:0">Overheads and materials for customers are not counted here. Overheads still come off your earnings.</p>
+  <p class="small muted" style="margin:0">Overheads and materials for customers are not counted here. Overheads still come off your earnings in Totals.</p>
   <h3 style="margin:16px 0 0">Lists</h3><div class="actions"><button class="btn" data-act="spendList">All spending</button></div><div class="actions"><button class="btn" data-act="matList">For customers</button><button class="btn" data-act="stockList">Overheads</button></div>
   <h3 style="margin:16px 0 0">Other money</h3><div class="actions"><button class="btn" data-act="in">Other money in</button><button class="btn" data-act="mats">Materials for customers</button></div>
   <div class="actions"><button class="btn" data-act="move">Move money between cash and bank</button></div>`;
@@ -877,9 +873,9 @@ function totals(r){
   const jobHours = p.hours - p.unpaid, suk = earned(j => j.sukkos), owed = owedParts();
   const last = c.lastCount;
   const out = [
-    {title:'Summary', rows:[['Brought in',P(brought)], ['Customer materials',P(0-used)], ['Earned',P(brought-used),true], ['Overheads',P(0-p.tools)], ['After overheads',P(p.earned),true]]},
+    {title:'Summary', rows:[['Brought in',P(brought)], ['Customer materials',P(0-used)], ['Earned',P(brought-used),true], ['Overheads',P(0-p.tools)], ['After overheads',P(p.net),true]]},
     {title:'Earned from', rows:[['Everyday jobs',P(earned(j => j.kind!=='big'))], ['Big jobs finished',P(earned(j => j.kind==='big'))], ...(suk?[['Sukkos jobs, included above',P(suk)]]:[])]},
-    {title:'Hours', rows:[['Everyday jobs',H(jobHours)], ['Quotes',H(t('quote'))], ['Admin',H(t('admin'))], ['Big jobs',H(p.bigHours)], ['All hours',H(p.hours+p.bigHours),true], ['An hour, not counting unfinished big jobs', p.rate==null?'–':P(p.rate)]]},
+    {title:'Hours', rows:[['Everyday jobs',H(jobHours)], ['Quotes',H(t('quote'))], ['Admin',H(t('admin'))], ['Big jobs',H(p.bigHours)], ['All hours',H(p.hours+p.bigHours),true], [p.tools ? 'An hour after overheads, not counting unfinished big jobs' : 'An hour, not counting unfinished big jobs', p.netRate==null?'–':P(p.netRate)]]},
     {title:'Money received', split:true, rows:[row('Payments for jobs',F,f => f.jobPay), row('Deposits',F,f => f.deposits), row('Other money in',F,f => f.otherIn), row('Received',F,f => f.jobPay+f.deposits+f.otherIn,true)]},
     {title:'Customer materials', split:true, rows:[row('Bought',F,f => f.materials,true)]},
     {title:'Overheads', split:true, rows:[row('Bought',F,f => f.cat('Tools and stock'),true)]},
@@ -934,7 +930,6 @@ function weekReport(sun){
     for (const j of list(S.jobs).filter(j => calc(j).on===d && !spread(j)).sort(byWhen)) mine.push([labelOf(j), j.kind!=='big'&&j.hours?H(j.hours):'', priced(j)?P(calc(j).earned):'', paidText(j)]);
     for (const {j,x,part,last} of bigOn(d)) mine.push([labelOf(j)+' (big job)', H(x.hours), part?P(part.earned):'Big job', last?paidText(j):'']);
     for (const x of list(S.time).filter(x => x.date===d)) mine.push([[timeKind(x), labelOf(x)].filter(Boolean).join(': '), H(x.hours), 'Unpaid', '']);
-    for (const m of overheads(x => x===d)) mine.push([[offName(m), m.note].filter(Boolean).join(': '), '', P(-offEarnings(m)), '']);
     if (!mine.length) continue;
     mine.forEach((m,n) => rows.push([n?'':name, ...m]));
     rows.push(bold(['', 'Day total', HH(p.hours+p.bigHours), P(p.earned), '']));
@@ -996,11 +991,11 @@ function report(a){
     const mats = list(S.jobs).flatMap(j => (j.costs||[]).filter(x => x.date===d).map(x => [[x.what,x.supplier].filter(Boolean).join(', ')||'Materials', labelOf(j), howName(x.how), P(x.amount)]));
     const got = [...list(S.jobs).flatMap(j => (j.payments||[]).filter(x => x.date===d).map(x => [labelOf(j), howName(x.how), P(x.amount)])), ...list(S.deposits).filter(x => x.date===d).map(x => [labelOf(x)+' (deposit)', howName(x.how), P(x.amount)])];
     const spentOn = list(S.money).filter(m => m.date===d && m.type==='out'), line = m => [[catName(m.category),m.note].filter(Boolean).join(', '), howName(m.how), P(m.amount)];
-    const sections = [pairs('', [...(p.tools ? [['Earned',P(p.earned+p.tools)], ['Overheads',P(-p.tools)], ['After overheads',P(p.earned),true]] : [['Earned',P(p.earned),true]]), ['Hours',H(p.hours+p.bigHours)], ['An hour',p.rate==null?'–':P(p.rate)]]), {title:'Work', cols:[['Name',1.6],['Job',2],['Time',.8,'r'],['Amount',1,'r'],['Paid',1.2,'r']], rows:work}];
+    const sections = [pairs('', [['Earned',P(p.earned),true], ['Hours',H(p.hours+p.bigHours)], ['An hour',p.rate==null?'–':P(p.rate)]]), {title:'Work', cols:[['Name',1.6],['Job',2],['Time',.8,'r'],['Amount',1,'r'],['Paid',1.2,'r']], rows:work}];
     if (mats.length) sections.push({title:'Customer materials', cols:[['Item',2],['For',2],['Paid with',1],['Cost',1,'r']], rows:mats});
     const three = (title, rows) => ({title, cols:[['',3],['',1],['',1,'r']], rows});
     if (got.length) sections.push(three('Money received', got));
-    for (const [title, some] of [['Overheads', spentOn.filter(m => !personal(m))], ['Personal spending', spentOn.filter(personal)]]) if (some.length) sections.push(three(title, some.map(line)));
+    for (const [title, some] of [['Personal spending', spentOn.filter(personal)]]) if (some.length) sections.push(three(title, some.map(line)));
     const moves = list(S.moves).filter(m => m.date===d).map(m => [moveName(m), P(m.amount)]);
     if (moves.length) sections.push(pairs('Moved', moves));
     return {file:'day-'+d, title:dayName(d)+' '+dShort(d), sub:week.title, sections};
@@ -1532,14 +1527,14 @@ const SHEETS = {
     const deps = list(S.deposits).filter(d => d.date===date);
     const moves = list(S.moves).filter(m => m.date===date);
     const block = (title,total,rows) => rows.length ? `<section class="card"><h2><span>${title}</span><span>${total}</span></h2>${rows.join('')}</section>` : '';
-    return head(dayName(date)+' '+dShort(date)) + `<section class="card">${p.tools ? kv('Earned',gbp(p.earned+p.tools))+kv('Overheads',gbp(-p.tools))+kv('After overheads',gbp(p.earned)) : kv('Earned',gbp(p.earned))}${kv('Hours',hrs(p.hours)+(p.bigHours?' + '+hrs(p.bigHours)+' big job':''))+(p.unpaid?kv('Of which unpaid',hrs(p.unpaid)):'')}${kv('An hour',p.rate==null?'–':gbp(p.rate))}${kv('Customer materials',gbp(sum(mats,m=>m.x.amount)))}${kv('Money received',gbp(sum(got,m=>m.x.amount)+sum(deps,d=>d.amount)))}${kv('Personal spending',gbp(sum(out.filter(personal),m=>m.amount)))}</section>`
+    return head(dayName(date)+' '+dShort(date)) + `<section class="card">${kv('Earned',gbp(p.earned))}${kv('Hours',hrs(p.hours)+(p.bigHours?' + '+hrs(p.bigHours)+' big job':''))+(p.unpaid?kv('Of which unpaid',hrs(p.unpaid)):'')}${kv('An hour',p.rate==null?'–':gbp(p.rate))}${kv('Customer materials',gbp(sum(mats,m=>m.x.amount)))}${kv('Money received',gbp(sum(got,m=>m.x.amount)+sum(deps,d=>d.amount)))}${kv('Personal spending',gbp(sum(out.filter(personal),m=>m.amount)))}</section>`
       + `<div class="actions"><button class="btn primary" data-act="newJobOn">Add job</button><button class="btn" data-act="timeOn">Add quote or admin</button></div>`
       + (jobsOn.length ? `<section class="card"><h2>Jobs</h2>${jobsOn.map(jobRow).join('')}</section>` : '')
       + (list(S.time).some(x => x.date===date) ? `<section class="card"><h2><span>Quotes and admin</span><span>${hrs(p.unpaid)}</span></h2>${list(S.time).filter(x => x.date===date).map(timeRow).join('')}</section>` : '')
       + block('Big job hours', hrs(p.bigHours), worked.map(({j,x,part}) => `<button class="item" data-job="${esc(j.id)}"><span class="l" dir="auto">${esc(labelOf(j))}</span><span class="r">${hrs(x.hours)}${part?' · '+gbp(part.earned):''}</span></button>`))
       + block('Customer materials', gbp(sum(mats,m=>m.x.amount)), mats.map(({j,x}) => `<button class="item" data-job="${esc(j.id)}"><span class="l" dir="auto"><b>${esc([x.what,x.supplier].filter(Boolean).join(', ')||'Materials')}</b><small>${esc(labelOf(j))}</small></span><span class="r">${gbp(x.amount)}</span></button>`))
       + block('Received', gbp(sum(got,m=>m.x.amount)+sum(deps,d=>d.amount)), [...got.map(({j,x}) => `<button class="item" data-job="${esc(j.id)}"><span class="l" dir="auto">${esc(labelOf(j))}<small>${howName(x.how)}</small></span><span class="r">${gbp(x.amount)}</span></button>`), ...deps.map(depRow)])
-      + [['Overheads', out.filter(m => !personal(m))], ['Personal spending', out.filter(personal)]].map(([title, some]) => block(title, gbp(sum(some,m=>m.amount)), some.map(m => `<button class="item" data-money="${esc(m.id)}"><span class="l">${esc(catName(m.category))}<small>${howName(m.how)}</small></span><span class="r">${gbp(m.amount)}</span></button>`))).join('')
+      + [['Personal spending', out.filter(personal)]].map(([title, some]) => block(title, gbp(sum(some,m=>m.amount)), some.map(m => `<button class="item" data-money="${esc(m.id)}"><span class="l">${esc(catName(m.category))}<small>${howName(m.how)}</small></span><span class="r">${gbp(m.amount)}</span></button>`))).join('')
       + block('Moved', '', moves.map(moveRow))
       + '<div class="actions"><button class="btn" data-dl="day">Download this day</button></div>';
   },
