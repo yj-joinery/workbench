@@ -1072,7 +1072,8 @@ function sendRow(v){
     + (gmail ? '<button class="btn" data-act="invMail">Send by email</button>'
        : `<a class="btn" data-send="${esc(v.id)}" href="${esc(mailLink(v))}">Send by email</a>`)
     + '</div><p class="small muted" style="margin:-6px 0 12px">' + (!gmail ? 'Opens a message and saves the PDF. Attach the PDF there with the paperclip.'
-       : (known ? 'WhatsApp opens their chat' : 'WhatsApp asks who to send it to') + ' and saves the PDF to attach. Email goes from your Gmail with the PDF attached.') + '</p>';
+       : (known ? 'WhatsApp opens their chat' : 'WhatsApp asks who to send it to') + ' and saves the PDF to attach. Email goes from your Gmail with the PDF attached.') + '</p>'
+    + (known ? `<p style="margin:-10px 0 12px"><a class="go" data-send="${esc(v.id)}" href="https://wa.me/?text=${encodeURIComponent('Invoice '+invNum(v.no))}" target="_blank" rel="noopener">WhatsApp someone else</a></p>` : '');
 }
 /* an address, with a way to drive there */
 const addressRow = address => address ? `${esc(address)}<br><a class="go" href="https://waze.com/ul?q=${encodeURIComponent(String(address).replace(/\s*\n\s*/g,', '))}&navigate=yes" target="_blank" rel="noopener">Directions in Waze</a>` : '';
