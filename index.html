@@ -755,9 +755,9 @@ const moneyRow = m => `<button class="item" data-money="${esc(m.id)}"><span clas
 const personal = m => !(m.type==='out' && m.category==='Tools and stock');
 const moneyRows = () => [...list(S.money), ...list(S.moves).map(m => ({...m, type:'move'}))].filter(m => since(m.date) && personal(m)).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 const pageHead = title => `<div class="shead"><h2>${title}</h2><button type="button" class="link" data-act="pageBack">Back</button></div>`;
-const byMonth = (rows, date, amount, line) => [...new Set(rows.map(r => date(r).slice(0,7)))].map(ym => { const month = rows.filter(r => date(r).startsWith(ym));
-  return `<section class="card"><h2><span>${mName(ym)}</span><span>${gbp(sum(month, amount))}</span></h2>${month.map(line).join('')}</section>`; }).join('');
-const listDownload = (kind, any) => any && S.dl ? `<div class="actions"><button class="btn" data-dl="${kind}">Download this list</button></div>` : '';
+const byMonth = (rows, date, amount, line, kind) => [...new Set(rows.map(r => date(r).slice(0,7)))].map(ym => { const month = rows.filter(r => date(r).startsWith(ym));
+  return `<section class="card"><h2><span>${mName(ym)}</span><span>${gbp(sum(month, amount))}</span></h2>${month.map(line).join('')}${kind && S.dl ? `<div class="actions" style="margin:10px 0 0"><button class="btn" data-dl="${kind}" data-month="${ym}">Download ${mName(ym)}</button></div>` : ''}</section>`; }).join('');
+const listDownload = (kind, any) => any && S.dl ? `<div class="actions"><button class="btn" data-dl="${kind}">Download all months</button></div>` : '';
 const PAGES = {
   cats(){
     const rows = list(S.money).filter(m => m.type==='out' && since(m.date));
@@ -784,13 +784,13 @@ const PAGES = {
   materials(){
     const rows = boughtAll();
     return pageHead('Customer materials') + '<div class="actions"><button class="btn primary" data-act="mats">Materials for customers</button></div>'
-      + (rows.length ? byMonth(rows, r => r.x.date, r => r.x.amount, ({j,x}) => `<button class="item" data-job="${esc(j.id)}"><span class="l"><b dir="auto">${esc(x.what||'Materials')}</b><small dir="auto">${esc([labelOf(j), x.supplier, dShort(x.date), x.how ? howName(x.how) : ''].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(x.amount)}</b></span></button>`)
+      + (rows.length ? byMonth(rows, r => r.x.date, r => r.x.amount, ({j,x}) => `<button class="item" data-job="${esc(j.id)}"><span class="l"><b dir="auto">${esc(x.what||'Materials')}</b><small dir="auto">${esc([labelOf(j), x.supplier, dShort(x.date), x.how ? howName(x.how) : ''].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(x.amount)}</b></span></button>`, 'materials')
          : '<p class="muted">Nothing bought yet.</p>') + listDownload('materials', rows.length);
   },
   stock(){
     const rows = stockAll();
     return pageHead('Overheads') + '<div class="actions"><button class="btn primary" data-act="addStock">Add to overheads</button></div>'
-      + (rows.length ? byMonth(rows, m => m.date, m => m.amount, m => `<button class="item" data-money="${esc(m.id)}"><span class="l"><b dir="auto">${esc(m.note||'Overheads')}</b><small>${esc([dShort(m.date), m.how ? howName(m.how) : ''].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(m.amount)}</b></span></button>`)
+      + (rows.length ? byMonth(rows, m => m.date, m => m.amount, m => `<button class="item" data-money="${esc(m.id)}"><span class="l"><b dir="auto">${esc(m.note||'Overheads')}</b><small>${esc([dShort(m.date), m.how ? howName(m.how) : ''].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(m.amount)}</b></span></button>`, 'stock')
          : '<p class="muted">Nothing yet. Spending marked Overheads shows here.</p>') + listDownload('stock', rows.length);
   }
 };
@@ -818,7 +818,8 @@ function moneyView(){
     || `<p class="muted" style="margin:0">Nothing spent ${all?'yet':'in '+mName(ym).split(' ')[0]}.</p>`}
   </section>
   <div class="actions"><button class="btn" data-act="catList">Edit categories</button></div>
-  ${rows.length && S.dl ? `<div class="actions"><button class="btn" data-dl="budget" data-month="${ym}">Download ${all?'all of it':mName(ym)}</button></div>` : ''}
+  ${rows.length && S.dl ? `<div class="actions"><button class="btn" data-dl="budget" data-month="${ym}">Download personal spending</button></div>` : ''}
+  ${S.dl && (rows.length || stockAll().some(inShown) || boughtAll().some(o => inShown(o.x))) ? `<div class="actions"><button class="btn" data-dl="three" data-month="${ym}">Download all three together</button></div>` : ''}
   <p class="small muted" style="margin:0">Overheads and materials for customers are not counted here. Overheads still come off your earnings in Totals.</p>
   <h3 style="margin:16px 0 0">Lists</h3><div class="actions"><button class="btn" data-act="spendList">All spending</button></div><div class="actions"><button class="btn" data-act="matList">For customers</button><button class="btn" data-act="stockList">Overheads</button></div>
   <h3 style="margin:16px 0 0">Other money</h3><div class="actions"><button class="btn" data-act="in">Other money in</button><button class="btn" data-act="mats">Materials for customers</button></div>
@@ -863,8 +864,11 @@ function totals(r){
   const counted = list(S.jobs).flatMap(j => counts(j).filter(x => r.test(x.date)).map(x => ({j, ...x})));
   const earned = f => sum(counted.filter(x => f(x.j)), x => x.earned);
   const p = period(r.test), c = cfg();
-  const sold = counted.filter(x => priced(x.j)), loose = list(S.jobs).filter(j => j.kind==='mats' && !calc(j).on && priced(j) && since(j.date) && r.test(j.date));
-  const used = sum(sold, x => x.mats) + sum(loose, j => calc(j).all), brought = sum(sold, x => x.earned + x.mats) + sum(loose, j => j.price);
+  const sold = counted.filter(x => priced(x.j));
+  /* materials not on a job yet count only as they are paid for, in the period the money came */
+  let paidMats = 0;
+  for (const j of list(S.jobs).filter(j => j.kind==='mats' && !calc(j).on && priced(j))) { let left = j.price; for (const x of [...(j.payments||[])].sort((a,b) => a.date.localeCompare(b.date))) { const take = Math.max(Math.min(x.amount, left), 0); left -= take; if (since(x.date) && r.test(x.date)) paidMats += take; } }
+  const used = sum(sold, x => x.mats) + paidMats, brought = sum(sold, x => x.earned + x.mats) + paidMats;
   const three = test => [flows(test,'cash'), flows(test,'bank'), flows(test)];
   const F = three(r.test), A = three(since), now = pots();
   const row = (name, set, f, bold) => [name, set.map(f), bold];
@@ -1001,8 +1005,16 @@ function report(a){
     return {file:'day-'+d, title:dayName(d)+' '+dShort(d), sub:week.title, sections};
   }
   if (a.kind==='bookings') return {file:'bookings-'+today(), title:'Bookings', sub:stamp, sections:bookingSections().filter(s => s.rows.length)};
-  if (a.kind==='materials') return {file:'materials-'+today(), title:'Customer materials', sub:stamp, sections:[{title:'Materials', cols:[['Date',1],['Customer',1.5],['Item',2],['Bought from',1.5],['Paid with',1],['Cost',1,'r']], rows:boughtAll().map(({j,x}) => [dShort(x.date), labelOf(j), x.what||'', x.supplier||'', x.how ? howName(x.how) : '', P(x.amount)])}]};
-  if (a.kind==='stock') return {file:'overheads-'+today(), title:'Overheads', sub:stamp, sections:[{title:'Overheads', cols:[['Date',1],['Item',4],['Paid with',1],['Cost',1,'r']], rows:stockAll().map(m => [dShort(m.date), m.note||'Overheads', m.how ? howName(m.how) : '', P(m.amount)])}]};
+  if (['materials','stock','three'].includes(a.kind)) {
+    const month = a.month && a.month!=='all' ? a.month : '', inIt = d => !month || d.startsWith(month);
+    const total = (cols, rows, n) => [...rows, bold([...Array(cols-2).fill(''), 'Total', P(n)])];
+    const mats = () => { const r = boughtAll().filter(({x}) => inIt(x.date)); return {title:'Customer materials', cols:[['Date',1],['Customer',1.5],['Item',2],['Bought from',1.5],['Paid with',1],['Cost',1,'r']], rows:total(6, r.map(({j,x}) => [dShort(x.date), labelOf(j), x.what||'', x.supplier||'', x.how ? howName(x.how) : '', P(x.amount)]), sum(r, o => o.x.amount))}; };
+    const stock = () => { const r = stockAll().filter(m => inIt(m.date)); return {title:'Overheads', cols:[['Date',1],['Item',4],['Paid with',1],['Cost',1,'r']], rows:total(4, r.map(m => [dShort(m.date), m.note||'Overheads', m.how ? howName(m.how) : '', P(m.amount)]), sum(r, m => m.amount))}; };
+    const own = () => { const r = spendRows().filter(m => inIt(m.date)).sort((x,y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id)); return {title:'Personal spending', cols:[['Date',1],['Category',1.5],['Note',2],['Paid with',1],['Amount',1,'r']], rows:total(5, r.map(m => [dShort(m.date), catName(m.category), m.note||'', m.how ? howName(m.how) : '', P(m.amount)]), sum(r, m => m.amount))}; };
+    const when = month ? ', '+mName(month) : a.kind==='three' ? ', all time' : '';
+    const [file, title, sections] = a.kind==='materials' ? ['materials', 'Customer materials', [mats()]] : a.kind==='stock' ? ['overheads', 'Overheads', [stock()]] : ['all-three', 'Spending, overheads and materials', [own(), stock(), mats()]];
+    return {file:file+'-'+(month || (a.kind==='three' ? 'all' : today())), title:title+when, sub:stamp, sections};
+  }
   if (a.kind==='budget') {
     const rows = spendRows().filter(m => a.month==='all' || m.date.startsWith(a.month)).sort((x,y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
     const by = (some, how) => P(sum(some.filter(m => !how || m.how===how), m => m.amount));
@@ -1513,7 +1525,7 @@ const SHEETS = {
     return form('Deposit from '+esc(labelOf(d)), money$('amt','Amount (£)',plain(d.amount)) + howField('how', d.how, 'Received as') + field('date','Date received',d.date,'type="date"') + field('note','Note (optional)',d.note||'','autocomplete="off" dir="auto"') + '<p class="small muted" style="margin:8px 0 0">It comes off their next job, or open their job and tap "Use from their deposit".</p>', 'Save', 'deposits');
   },
   download({kind,month}){
-    const what = {week:'This week', jobs:'This list of jobs', customers:'Your customer list', job:'This job', cust:'This customer', day:'This day', money:'Your spending', budget: month==='all' ? 'All your personal spending' : month && 'Your spending for '+mName(month), totals:'These totals', bookings:'Your bookings', all:'Everything'}[kind];
+    const what = {week:'This week', jobs:'This list of jobs', customers:'Your customer list', job:'This job', cust:'This customer', day:'This day', money:'Your spending', budget: month==='all' ? 'All your personal spending' : month && 'Your spending for '+mName(month), totals:'These totals', bookings:'Your bookings', all:'Everything', materials: month ? 'Customer materials for '+mName(month) : 'Your customer materials', stock: month ? 'Overheads for '+mName(month) : 'Your overheads', three: month==='all' ? 'Spending, overheads and materials, all time' : month && 'Spending, overheads and materials for '+mName(month)}[kind];
     if (!S.dl) return head('Download') + "<p>Downloading isn't available in this view. Open the app in a web browser.</p>";
     return head('Download') + `<p style="margin:0 0 12px">${what}, as a table.</p><div class="actions"><button class="btn primary" data-save="pdf">PDF, to read or send</button></div><div class="actions"><button class="btn" data-save="csv">Spreadsheet file (CSV), to edit</button></div>`;
   },
