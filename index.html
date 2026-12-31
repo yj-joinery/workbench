@@ -763,6 +763,12 @@ const byMonth = (rows, date, amount, line) => [...new Set(rows.map(r => date(r).
   return `<section class="card"><h2><span>${mName(ym)}</span><span>${gbp(sum(month, amount))}</span></h2>${month.map(line).join('')}</section>`; }).join('');
 const listDownload = (kind, any) => any && S.dl ? `<div class="actions"><button class="btn" data-dl="${kind}">Download this list</button></div>` : '';
 const PAGES = {
+  cats(){
+    const rows = list(S.money).filter(m => m.type==='out' && since(m.date));
+    return pageHead('Categories') + '<div class="actions"><button class="btn primary" data-act="newCat">Add a category</button></div>'
+      + `<section class="card">${myCats().map((c,i) => { const its = rows.filter(m => m.category===c); return `<div class="kv" style="align-items:center${i?'':';border-top:0'}"><span style="min-width:0;overflow-wrap:anywhere"><span dir="auto">${esc(c)}</span><br><span class="small muted">${its.length ? its.length+(its.length===1?' payment, ':' payments, ')+gbp(sum(its, m => m.amount)) : 'Nothing in it'}</span></span><button type="button" class="link" data-act="dropCat" data-cat="${esc(c)}" aria-label="Remove ${esc(c)}">Remove</button></div>`; }).join('') || '<p class="muted" style="margin:0">No categories.</p>'}</section>`
+      + '<p class="small muted">Removing one takes it off the list you choose from. Anything already recorded under it stays as it is. Overheads and Customer materials are always there.</p>';
+  },
   cat(){
     const c = S.cat, ym = shownMonth(), rows = spendRows().filter(m => m.category===c && inShown(m)).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
     return pageHead(esc(catName(c))) + `<div class="actions"><button class="btn primary" data-act="addToCat">Add to ${esc(catName(c))}</button></div>`
@@ -794,6 +800,8 @@ const PAGES = {
 };
 const openPage = name => { S.from_y = scrollY; S.sub = name; render(); scrollTo(0,0); };
 const leavePage = () => { S.sub = ''; render(); scrollTo(0, S.from_y||0); };
+const myCats = () => S.settings.get('cats')?.list || [...new Set([...CATS, ...list(S.money).filter(x => x.type==='out').map(x => x.category)])].filter(c => c && c!=='Tools and stock');
+const saveCats = names => write('settings','cats',{list:names});
 const spendRows = () => list(S.money).filter(m => m.type==='out' && personal(m) && since(m.date));
 const thisMonth = () => [today().slice(0,7), cfg().startDate.slice(0,7)].sort()[1];
 const shownMonth = () => S.month || thisMonth();
@@ -813,6 +821,7 @@ function moneyView(){
   ${cats.map(([c,v,n]) => `<button type="button" class="item" data-act="openCat" data-cat="${esc(c)}"><span class="l" style="flex:1"><b dir="auto">${esc(catName(c))}</b><span class="bar" style="display:block;margin:6px 0 2px"><i style="width:${total?Math.round(v/total*100):0}%"></i></span><small>${n} ${n===1?'payment':'payments'}</small></span><span class="r" style="min-width:5.5em"><b>${gbp(v)}</b></span></button>`).join('')
     || `<p class="muted" style="margin:0">Nothing spent ${all?'yet':'in '+mName(ym).split(' ')[0]}.</p>`}
   </section>
+  <div class="actions"><button class="btn" data-act="catList">Edit categories</button></div>
   <p class="small muted" style="margin:0">Overheads and materials for customers are not counted here. Overheads still come off your earnings.</p>
   <h3 style="margin:16px 0 0">Lists</h3><div class="actions"><button class="btn" data-act="spendList">All spending</button></div><div class="actions"><button class="btn" data-act="matList">For customers</button><button class="btn" data-act="stockList">Overheads</button></div>
   <h3 style="margin:16px 0 0">Other money</h3><div class="actions"><button class="btn" data-act="in">Other money in</button><button class="btn" data-act="mats">Materials for customers</button></div>
@@ -1286,6 +1295,7 @@ const myFields = me => field('my_name','Your name',me.name,'autocomplete="name"'
   + area('my_address','Your address',me.address) + field('my_phone','Phone',me.phone,'type="tel" autocomplete="tel"') + field('my_email','Email (optional)',me.email,'type="email" autocomplete="email"')
   + area('my_pay','How to pay you (bank details, or cash)',me.pay);
 const SHEETS = {
+  newCat(){ return form('New category', field('catname','Name','','autocomplete="off" dir="auto"'), 'Add'); },
   booking({id,on}){
     const b = S.bookings.get(id); if (!b) return head('Booking removed');
     const other = b.type==='other', d = b.weekly ? on||b.date : b.date, k = other ? '' : keyOf(b), p = k && people().get(k);
@@ -1562,7 +1572,7 @@ const SHEETS = {
     const want = buy ? S.tobuy.get(buy) : null;
     const m = id ? S.money.get(id) : {category:cat || (want?'Tools and stock':''),date:today(),note:want?.what||'',amount:NaN,type:'out'};
     if (m.type==='in') return SHEETS.in({id});
-    const cats = [...new Set([...CATS, ...list(S.money).filter(x => x.type==='out').map(x => x.category), m.category])].filter(Boolean);
+    const cats = [...new Set(['Tools and stock', ...myCats(), m.category])].filter(Boolean);
     return form(id?'Change spending':'Add spending', `<label class="f" for="category">What for?<select id="category" name="category">${['<option value="">Choose a category</option>', '<option value="__mats">Customer materials</option>', ...cats.map(c=>`<option value="${esc(c)}" ${c===m.category?'selected':''}>${esc(catName(c))}</option>`), '<option value="__new">New category…</option>'].join('')}</select></label>`
       + `<div id="newcatbox" hidden>${field('newcat','Name of the new category','','autocomplete="off" dir="auto"')}</div>`
       + money$('amt','Amount (£)', Number.isFinite(m.amount)?plain(m.amount):'')
@@ -1812,6 +1822,12 @@ function submit(f){
     const id = args.id || uid();
     write('tobuy', id, {id, what:v('what'), customer:w.name, cid:w.cid, date:S.tobuy.get(id)?.date || today()}); goBack(); return toast('Saved.');
   }
+  if (name==='newCat') {
+    const named = v('catname').trim(), low = named.toLowerCase();
+    if (!named) return fail('Type a name for the new category.');
+    if (['overheads','customer materials','tools and stock'].includes(low) || myCats().some(c => c.toLowerCase()===low)) return fail('You already have that one.');
+    saveCats([...myCats(), CATS.find(c => c.toLowerCase()===low) || named]); goBack(); return toast('Added.');
+  }
   if (name==='mats') {
     const rows = [];
     for (let i = 0; i < (args.n||1); i++) {
@@ -1966,7 +1982,9 @@ function submit(f){
     let category = type==='in' ? (old?.category || 'Money in') : v('category');
     if (category==='__new') {
       const named = v('newcat').trim(), low = named.toLowerCase(); if (!named) return fail('Type a name for the new category.');
-      category = low==='overheads' ? 'Tools and stock' : [...CATS, ...list(S.money).map(x => x.category)].find(c => c && c.toLowerCase()===low) || named;
+      if (low==='customer materials') return fail('Pick Customer materials from the list instead.');
+      category = low==='overheads' ? 'Tools and stock' : [...myCats(), ...CATS, ...list(S.money).map(x => x.category)].find(c => c && c.toLowerCase()===low) || named;
+      if (category!=='Tools and stock' && !myCats().includes(category)) saveCats([...myCats(), category]);
     }
     if (!category) return fail('Choose a category.');
     const m = {id: old?.id || uid(), type, how:h, amount:a, date:v('date'), note:v('note'), category};
@@ -2066,6 +2084,9 @@ function onClick(e){
   if (d.act==='mats') return openSheet('mats');
   if (d.act==='monthBack' || d.act==='monthOn') { S.month = monthStep(shownMonth(), d.act==='monthOn' ? 1 : -1); return render(); }
   if (d.act==='monthAll') { S.month = shownMonth()==='all' ? '' : 'all'; return render(); }
+  if (d.act==='catList') return openPage('cats');
+  if (d.act==='newCat') return openSheet('newCat');
+  if (d.act==='dropCat') { saveCats(myCats().filter(c => c!==d.cat)); return toast(`Removed ${d.cat}.`); }
   if (d.act==='openCat') { S.cat = d.cat; return openPage('cat'); }
   if (d.act==='addToCat') return openSheet('out',{cat:S.cat});
   if (d.act==='spendList') return openPage('spending');
