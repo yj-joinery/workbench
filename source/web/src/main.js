@@ -1,0 +1,183 @@
+/* Standalone version: sign-in, the shared database, saving and sending files, backups. */
+import { initializeApp } from 'firebase/app';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, terminate, clearIndexedDbPersistence } from 'firebase/firestore';
+import { makeDb, readBackup } from './adapter.js';
+
+const COLLS = __COLLS__;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const config = window.FIREBASE_CONFIG;
+
+let resolveDb, user = null, fs = null, auth = null, db = null, toastTimer;
+const dbReady = new Promise(r => resolveDb = r);
+
+function say(msg) {
+  const t = $('#toast'); if (!t) return;
+  t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 6000);
+}
+
+/* ---------- full-screen notices and sign-in ---------- */
+function gate(html) {
+  let g = $('#gate');
+  if (!g) { g = document.createElement('div'); g.id = 'gate'; document.body.append(g); }
+  g.innerHTML = `<div class="gatebox"><h1>Workbench</h1>${html}</div>`;
+  return g;
+}
+const ungate = () => $('#gate')?.remove();
+
+const why = code => ({
+  'auth/invalid-credential': "That email or password isn't right.",
+  'auth/wrong-password': "That email or password isn't right.",
+  'auth/user-not-found': "That email or password isn't right.",
+  'auth/invalid-email': "That doesn't look like an email address.",
+  'auth/missing-password': 'Type your password.',
+  'auth/network-request-failed': 'No connection. You need signal to sign in.',
+  'auth/too-many-requests': 'Too many tries. Wait a few minutes and try again.',
+  'auth/operation-not-allowed': 'Email sign-in is switched off in Firebase. Turn on Email/Password under Authentication.'
+}[code] || `Couldn't sign in (${code || 'unknown problem'}).`);
+
+function signInScreen() {
+  const g = gate(`<form id="signin" novalidate>
+    <label class="f" for="si_email">Email<input id="si_email" type="email" autocomplete="username" required></label>
+    <label class="f" for="si_pass">Password<input id="si_pass" type="password" autocomplete="current-password" required></label>
+    <p class="err" role="alert"></p>
+    <div class="actions"><button class="btn primary" type="submit">Sign in</button></div>
+    <div class="actions"><button class="btn" type="button" id="si_forgot">Forgot password</button></div></form>`);
+  const err = g.querySelector('.err'), email = () => g.querySelector('#si_email').value.trim();
+  g.querySelector('#signin').addEventListener('submit', async e => {
+    e.preventDefault(); e.stopPropagation(); err.textContent = '';
+    if (!email()) return void (err.textContent = 'Type your email.');
+    const btn = g.querySelector('button[type=submit]'); btn.disabled = true;
+    try { await signInWithEmailAndPassword(auth, email(), g.querySelector('#si_pass').value); }
+    catch (x) { err.textContent = why(x.code); btn.disabled = false; }
+  });
+  g.querySelector('#si_forgot').addEventListener('click', async e => {
+    e.stopPropagation();
+    if (!email()) return void (err.textContent = 'Type your email first.');
+    try { await sendPasswordResetEmail(auth, email()); err.textContent = 'If that email has an account, a reset link is on its way.'; }
+    catch (x) { err.textContent = why(x.code); }
+  });
+}
+
+function refused() {
+  const g = gate(`<p>The database turned this sign-in away.</p>
+    <p class="muted">In Firebase, open Firestore, then Rules. The email there must be exactly <b>${esc(user?.email)}</b>. Press Publish, then try again.</p>
+    <div class="actions"><button class="btn primary" id="retry">Try again</button></div>
+    <div class="actions"><button class="btn" id="out">Sign out</button></div>`);
+  g.querySelector('#retry').addEventListener('click', () => location.reload());
+  g.querySelector('#out').addEventListener('click', leave);
+}
+
+/* ---------- files ---------- */
+const typeOf = name => name.endsWith('.csv') ? 'text/csv;charset=utf-8' : name.endsWith('.pdf') ? 'application/pdf' : 'application/json';
+function download(filename, data) {
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: typeOf(filename) }));
+  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+const downloads = { save: async ({ filename, data }) => { download(filename, data); say('Saved to your downloads.'); return { status: 'saved' }; } };
+
+const canSend = (() => {
+  try { return !!navigator.canShare?.({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; }
+})();
+const share = canSend ? {
+  async file({ filename, data, title }) {
+    try { await navigator.share({ files: [new File([data], filename, { type: 'application/pdf' })], title }); }
+    catch (e) { if (e.name !== 'AbortError') throw e; }
+  }
+} : null;
+
+/* ---------- account and backups (shown under Settings) ---------- */
+const account = {
+  html: () => `<h3 style="margin-top:20px">Backup and sign-in</h3>
+    <p class="small muted" style="margin:4px 0 8px">Signed in as ${esc(user?.email)}.</p>
+    <div class="actions"><button type="button" class="btn" data-web="backup">Save a backup copy</button></div>
+    <div class="actions"><button type="button" class="btn" data-web="load">Load a backup or transfer file</button></div>
+    <div class="actions"><button type="button" class="btn" data-web="signout">Sign out</button></div>`
+};
+
+function backup() {
+  if (!db?.ready()) return say('Still loading your records. Try again in a moment.');
+  const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  download(`Workbench backup ${day}.json`, JSON.stringify({ app: 'job-book', version: 1, saved: day, collections: db.dump() }));
+  say('Saved to your downloads. Keep it private: it has your customers in it.');
+}
+
+function load() {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.json,application/json'; input.hidden = true; input.id = 'loadfile';
+  $('#loadfile')?.remove(); document.body.append(input);
+  input.addEventListener('change', async () => {
+    const file = input.files[0]; input.remove();
+    if (!file) return;
+    const got = readBackup(await file.text(), COLLS);
+    if (!got) return say("That isn't a Workbench backup file.");
+    if (!navigator.onLine) return say('Connect to the internet first, then load it.');
+    if (!confirm(`Load ${got.count} records${got.saved ? ' saved on ' + got.saved : ''}? Records with the same entry are replaced. Nothing else is removed.`)) return;
+    say('Loading…');
+    try { const n = await db.load(got.collections); say(`Loaded ${n} records.`); }
+    catch (e) { console.error(e); say("Couldn't load it. Check your signal and try again."); }
+  });
+  input.click();
+}
+
+async function leave() {
+  if (!confirm('Sign out on this device? Anything not yet sent is lost if you have no signal.')) return;
+  try { localStorage.removeItem(trustKey()); } catch {}
+  await signOut(auth);
+  try { await terminate(fs); await clearIndexedDbPersistence(fs); } catch {}
+  location.reload();
+}
+
+document.addEventListener('click', e => {
+  const what = e.target.closest('[data-web]')?.dataset.web;
+  if (what === 'backup') backup();
+  if (what === 'load') load();
+  if (what === 'signout') leave();
+});
+
+/* ---------- the phone's back button closes the open screen instead of leaving the app ---------- */
+function backButton() {
+  const overlay = $('#overlay'); let pushed = false, ours = false;
+  new MutationObserver(() => {
+    if (!overlay.hidden && !pushed) { pushed = true; history.pushState({ sheet: 1 }, ''); }
+    else if (overlay.hidden && pushed) { pushed = false; ours = true; history.back(); }
+  }).observe(overlay, { attributes: true, attributeFilter: ['hidden'] });
+  addEventListener('popstate', () => {
+    if (ours) { ours = false; return; }
+    if (pushed) { pushed = false; $('#sheet [data-act=close]')?.click(); if (!overlay.hidden) overlay.hidden = true; }
+  });
+}
+
+/* ---------- start ---------- */
+const trustKey = () => `jobbook-synced:${config.projectId}:${user?.uid}`;
+const trusted = () => { try { return localStorage.getItem(trustKey()) === '1'; } catch { return false; } };
+
+const things = { db: () => dbReady, downloads: () => downloads, share: () => share, account: () => account };
+window.claude = { use: async name => things[name] ? things[name]() : null };
+
+document.addEventListener('DOMContentLoaded', () => {
+  backButton();
+  for (const f of ['400 20px Barlow', '500 20px Barlow', '600 20px Barlow', '600 20px "Barlow Semi Condensed"', '700 20px "Barlow Semi Condensed"', '500 20px "Frank Ruhl Libre"', '700 20px "Frank Ruhl Libre"'])
+    document.fonts?.load(f, 'A£א').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!config?.apiKey || !config?.projectId) return gate('<p>This copy isn\'t connected to a database yet.</p>');
+
+  const app = initializeApp(config);
+  auth = getAuth(app);
+  onAuthStateChanged(auth, u => {
+    if (!u) { if (!user) signInScreen(); return; }
+    if (user) return;
+    user = u; ungate();
+    navigator.storage?.persist?.().catch(() => {});
+    fs = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+    db = makeDb(fs, {
+      colls: COLLS, trusted,
+      onSynced: () => { try { localStorage.setItem(trustKey(), '1'); } catch {} },
+      onWriteError: e => { console.error(e); e.code === 'permission-denied' ? refused() : say("That didn't save. Try it again."); },
+      onReadError: e => { console.error(e); e.code === 'permission-denied' ? refused() : say("Your records stopped loading. Close the app and open it again."); }
+    });
+    resolveDb(db);
+  });
+});

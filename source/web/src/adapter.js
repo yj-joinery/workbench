@@ -1,0 +1,62 @@
+/* The app was written against a small database interface. This gives it the same one on top of Firestore. */
+import { collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch } from 'firebase/firestore';
+
+const clean = d => JSON.parse(JSON.stringify(d));
+
+export function makeDb(fs, { colls, trusted, onSynced, onWriteError, onReadError }) {
+  const confirmed = new Set(), latest = new Map();
+  return {
+    collection: name => ({
+      onSnapshot(next) {
+        let last = null;
+        return onSnapshot(collection(fs, name), { includeMetadataChanges: true }, snap => {
+          const cached = snap.metadata.fromCache;
+          /* a saved copy on this device only counts once the device has been fully up to date before */
+          const ready = !cached || trusted();
+          if (!ready) return;   /* until then the app says it is loading, and nothing can be saved over unseen records */
+          const rows = snap.docs.map(d => [d.id, clean(d.data())]);
+          latest.set(name, rows);
+          if (!cached && !confirmed.has(name)) { confirmed.add(name); if (confirmed.size === colls.length) onSynced(); }
+          const key = JSON.stringify(rows);
+          if (key === last) return;
+          last = key;
+          next({ docs: rows.map(([id, v]) => ({ id, data: () => clean(v) })), metadata: { fromCache: false } });
+        }, err => onReadError(err, name));
+      }
+    }),
+    /* A write is kept on the device at once and sent when there is signal, so nothing here waits for the server. */
+    doc: path => ({
+      set: async data => { setDoc(doc(fs, path), clean(data)).catch(onWriteError); },
+      delete: async () => { deleteDoc(doc(fs, path)).catch(onWriteError); }
+    }),
+
+    /* backup copies */
+    ready: () => latest.size === colls.length,
+    dump: () => Object.fromEntries(colls.map(c => [c, Object.fromEntries(latest.get(c) || [])])),
+    async load(collections) {
+      const rows = colls.flatMap(c => Object.entries(collections[c] || {}).map(([id, v]) => [c, id, v]));
+      for (let i = 0; i < rows.length; i += 400) {
+        const batch = writeBatch(fs);
+        for (const [c, id, v] of rows.slice(i, i + 400)) batch.set(doc(fs, c, id), clean(v));
+        await batch.commit();
+      }
+      return rows.length;
+    }
+  };
+}
+
+/* what a backup file must look like */
+export function readBackup(text, colls) {
+  let f;
+  try { f = JSON.parse(text); } catch { return null; }
+  if (f?.app !== 'job-book' || typeof f.collections !== 'object' || !f.collections) return null;
+  let count = 0;
+  for (const [name, docs] of Object.entries(f.collections)) {
+    if (!colls.includes(name) || typeof docs !== 'object' || !docs) return null;
+    for (const [id, v] of Object.entries(docs)) {
+      if (!id || id.includes('/') || typeof v !== 'object' || !v || Array.isArray(v)) return null;
+      count++;
+    }
+  }
+  return { collections: f.collections, count, saved: f.saved || '' };
+}
