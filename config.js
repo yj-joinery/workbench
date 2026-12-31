@@ -6,3 +6,4 @@ window.FIREBASE_CONFIG = {
   "messagingSenderId": "539184630910",
   "appId": "1:539184630910:web:570c4e8d1cc4e5fa985c2f"
 };
+window.GMAIL_CLIENT_ID = "";

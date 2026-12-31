@@ -49,14 +49,16 @@ for f in ('web.css',): shutil.copy(W/'src'/f, out/f)
 for f in ('icon-192.png', 'icon-512.png', 'icon-maskable-512.png'): shutil.copy(W/'icons'/f, out/f)
 
 # 4. the database settings
-cfg = 'null'
+cfg = 'null'; gmail = ''
 if a.config:
     text = pathlib.Path(a.config).read_text(encoding='utf-8')
     pairs = dict(re.findall(r'["\']?(\w+)["\']?\s*:\s*["\']([^"\'\n]*)["\']', text))
     keep = {k: pairs[k] for k in ('apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId') if k in pairs}
     assert {'apiKey', 'projectId', 'appId'} <= keep.keys(), 'settings block is missing something: ' + ','.join(keep)
     cfg = json.dumps(keep, indent=2)
-(out/'config.js').write_text(f'window.FIREBASE_CONFIG = {cfg};\n')
+    gmail = pairs.get('gmailClientId', '')
+    assert not gmail or gmail.endswith('.apps.googleusercontent.com'), 'that is not a Google client ID'
+(out/'config.js').write_text(f'window.FIREBASE_CONFIG = {cfg};\nwindow.GMAIL_CLIENT_ID = {json.dumps(gmail)};\n')
 
 # 5. installable, and works with no signal
 (out/'manifest.webmanifest').write_text(json.dumps({

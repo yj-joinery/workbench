@@ -3,6 +3,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, terminate, clearIndexedDbPersistence } from 'firebase/firestore';
 import { makeDb, readBackup } from './adapter.js';
+import { makeMail } from './mail.js';
 
 const COLLS = __COLLS__;
 const $ = s => document.querySelector(s);
@@ -88,6 +89,9 @@ const share = canSend ? {
   }
 } : null;
 
+/* sending from Gmail is on only once a Google client ID has been set up */
+const mail = makeMail(window.GMAIL_CLIENT_ID);
+
 /* ---------- account and backups (shown under Settings) ---------- */
 const account = {
   html: () => `<h3 style="margin-top:20px">Backup and sign-in</h3>
@@ -154,7 +158,7 @@ function backButton() {
 const trustKey = () => `jobbook-synced:${config.projectId}:${user?.uid}`;
 const trusted = () => { try { return localStorage.getItem(trustKey()) === '1'; } catch { return false; } };
 
-const things = { db: () => dbReady, downloads: () => downloads, share: () => share, account: () => account };
+const things = { db: () => dbReady, downloads: () => downloads, share: () => share, account: () => account, mail: () => mail };
 window.claude = { use: async name => things[name] ? things[name]() : null };
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -162,6 +166,7 @@ document.addEventListener('DOMContentLoaded', () => {
   for (const f of ['400 20px Barlow', '500 20px Barlow', '600 20px Barlow', '600 20px "Barlow Semi Condensed"', '700 20px "Barlow Semi Condensed"', '500 20px "Frank Ruhl Libre"', '700 20px "Frank Ruhl Libre"'])
     document.fonts?.load(f, 'A£א').catch(() => {});
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (navigator.onLine) mail?.ready().catch(() => {});
   if (!config?.apiKey || !config?.projectId) return gate('<p>This copy isn\'t connected to a database yet.</p>');
 
   const app = initializeApp(config);

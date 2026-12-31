@@ -1051,13 +1051,42 @@ function mailLink(v){
   const due = invDue(v), body = `Hi,\n\nHere is invoice ${invNum(v.no)}. ${due>0 ? gbp(due)+' to pay.' : 'Paid in full.'}\n\nThank you,\n${v.from?.name||''}`;
   return 'mailto:'+encodeURIComponent(emailOf(v)).replace(/%40/g,'@')+'?subject='+encodeURIComponent('Invoice '+invNum(v.no))+'&body='+encodeURIComponent(body.replace(/\n/g,'\r\n'));
 }
+const emailText = v => { const due = invDue(v); return `Hi,
+
+Here is invoice ${invNum(v.no)}. ${due>0 ? gbp(due)+' to pay.' : 'Paid in full.'}
+
+Thank you,
+${v.from?.name||''}`; };
+const mailProblem = e => ({
+  offline:'No signal, so nothing was sent.', loading:'Google sign-in was still loading. Press Send again.', unreachable:"Couldn't reach Google. Check your signal.",
+  closed:"Google's window was closed, so nothing was sent.", blocked:"Google's window couldn't open. Press Send again.", denied:"Sending wasn't allowed. Press Send again and allow it.",
+  expired:'Google needs you to sign in again. Press Send again.', off:"Gmail isn't switched on in your Google project yet.",
+  unsure:"Couldn't confirm it went. Check your Gmail Sent folder before sending again."
+}[e?.code] || 'Not sent. Gmail said: '+(e?.detail||e?.message||'unknown problem'));
+const emailing = new Set();
+function emailInvoice(id, to, text, fail, button){
+  const v = S.invoices.get(id); if (!v || emailing.has(id)) return;
+  const name = 'Invoice '+invNum(v.no), here = () => S.sheet?.name==='invMail' && S.sheet.args.id===id && button.isConnected;
+  const data = pdfPages(drawInvoice(v));
+  emailing.add(id); button.disabled = true; button.textContent = 'Sending…'; fail('');
+  S.mail.send({to, subject:name, text, filename:name+'.pdf', data, from:v.from?.email}).then(() => {
+    const now = S.invoices.get(id); if (now) write('invoices', id, {...now, emailed:{to, date:today()}});
+    if (here()) open('invoice',{id});
+    toast(name+' emailed.');
+  }, e => {
+    console.warn('email not sent', e?.code);
+    if (here()) { button.disabled = false; button.textContent = 'Send'; fail(mailProblem(e)); } else toast(name+': '+mailProblem(e));
+  }).finally(() => emailing.delete(id));
+}
 function sendRow(v){
-  const wa = S.dl && waPhone(v), mail = S.dl && emailOf(v);
+  const wa = S.dl && waPhone(v), mail = S.dl && emailOf(v), gmail = mail && S.mail;
   if (!wa && !mail) return '';
   return '<div class="actions" style="margin-top:10px">'
     + (wa ? `<a class="btn primary" data-send="${esc(v.id)}" href="${esc(waLink(v))}" target="_blank" rel="noopener">Send on WhatsApp</a>` : '')
-    + (mail ? `<a class="btn${wa?'':' primary'}" data-send="${esc(v.id)}" href="${esc(mailLink(v))}">Send by email</a>` : '')
-    + '</div><p class="small muted" style="margin:-6px 0 12px">Opens a message to them and saves the PDF. Attach the PDF there with the paperclip.</p>';
+    + (gmail ? `<button class="btn${wa?'':' primary'}" data-act="invMail">Send by email</button>`
+       : mail ? `<a class="btn${wa?'':' primary'}" data-send="${esc(v.id)}" href="${esc(mailLink(v))}">Send by email</a>` : '')
+    + '</div><p class="small muted" style="margin:-6px 0 12px">' + (!gmail ? 'Opens a message to them and saves the PDF. Attach the PDF there with the paperclip.'
+       : wa ? 'WhatsApp opens their chat and saves the PDF to attach. Email goes from your Gmail with the PDF attached.' : 'Goes from your Gmail with the PDF attached.') + '</p>';
 }
 /* an address, with a way to drive there */
 const addressRow = address => address ? `${esc(address)}<br><a class="go" href="https://waze.com/ul?q=${encodeURIComponent(String(address).replace(/\s*\n\s*/g,', '))}&navigate=yes" target="_blank" rel="noopener">Directions in Waze</a>` : '';
@@ -1358,11 +1387,17 @@ const SHEETS = {
       + `<div class="row2">${field('no','Invoice number',invNum(old?.no ?? nextNo()),'inputmode="numeric" autocomplete="off"')}${field('date','Invoice date',old?.date ?? today(),'type="date"')}</div>`
       + area('note','Note on the invoice (optional)',old?.note||''), 'Save invoice');
   },
+  invMail({id}){
+    const v = S.invoices.get(id); if (!v) return head('Invoice removed');
+    return form('Email invoice '+invNum(v.no), field('mto','To',emailOf(v),'inputmode="email" autocomplete="off"')
+      + `<label class="f" for="mtext">Message<textarea id="mtext" name="mtext" rows="7" dir="auto">${esc(emailText(v))}</textarea></label>`
+      + `<p class="small muted" style="margin:8px 0 0">Invoice ${invNum(v.no)}.pdf goes with it, from your Gmail.${v.emailed?` You already emailed this one on ${longDate(v.emailed.date)}.`:''}</p>`, 'Send');
+  },
   invoice({id}){
     const v = S.invoices.get(id); if (!v) return head('Invoice removed');
     const total = invTotal(v), paid = invPaid(v), kv = (n,x) => `<div class="kv"><span>${n}</span><b>${x}</b></div>`;
     return head('Invoice '+invNum(v.no)) + `<p class="muted" style="margin:0" dir="auto">${esc(v.to)} · ${longDate(v.date)}</p>`
-      + sendRow(v)
+      + sendRow(v) + (v.emailed ? `<p class="small muted" style="margin:0 0 12px" dir="auto">Emailed to ${esc(v.emailed.to)} on ${longDate(v.emailed.date)}.</p>` : '')
       + (S.share ? `<div class="actions" style="margin-top:10px"><button class="btn${sendRow(v)?'':' primary'}" data-act="invShare">${sendRow(v)?'Send another way':'Send to customer'}</button></div>` : '')
       + (S.dl ? `<div class="actions" style="margin-top:10px"><button class="btn${S.share||sendRow(v)?'':' primary'}" data-act="invPdf">${S.share?'Download PDF':'Download PDF to send'}</button></div>` : '') + invPreview(v)
       + `<section class="card">${kv('Total',gbp(total))}${paid?kv('Already paid',gbp(paid)):''}${kv(total>paid?'Left to pay':'Paid in full', total>paid?gbp(total-paid):'✓')}</section>`
@@ -1669,8 +1704,12 @@ function submit(f){
     if (!v('date')) return fail('Pick the invoice date.');
     if (f.elements.my_name) write('settings','invoice',me);
     const id = old?.id || uid(), from = {name:me.name, business:me.business, address:me.address, phone:me.phone, email:me.email, pay:me.pay};
-    write('invoices', id, {id, no, date:v('date'), customer:old?.customer || p.name, cid:old?.cid || (S.customers.has(k)?k:''), to:v('to'), address:v('iaddr'), phone:v('iphone'), email:v('iemail'), note:v('note'), from, lines});
+    write('invoices', id, {id, no, date:v('date'), customer:old?.customer || p.name, cid:old?.cid || (S.customers.has(k)?k:''), to:v('to'), address:v('iaddr'), phone:v('iphone'), email:v('iemail'), note:v('note'), from, lines, ...(old?.emailed ? {emailed:old.emailed} : {})});
     open('invoice',{id}); return toast('Invoice '+invNum(no)+' saved.');
+  }
+  if (name==='invMail') {
+    const to = v('mto').trim(); if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to)) return fail('Enter their email address.');
+    return emailInvoice(args.id, to, v('mtext'), fail, f.querySelector('button[type=submit]'));
   }
   if (name==='quoteForm') {
     const w = who(f,'customer'); if (w.error) return fail(w.error);
@@ -1968,6 +2007,7 @@ function onClick(e){
   if (d.act==='invJob') return open('invoiceForm',{job:S.sheet.args.id});
   if (d.act==='invCust') return open('invoiceForm',{key:S.sheet.args.key});
   if (d.act==='invEdit') return open('invoiceForm',{id:S.sheet.args.id});
+  if (d.act==='invMail') { S.mail?.ready().catch(() => {}); return open('invMail',{id:S.sheet.args.id}); }
   if (d.act==='invPdf') { const v = S.invoices.get(S.sheet.args.id); return v && savePdf(v); }
   if (d.act==='invShare') { const v = S.invoices.get(S.sheet.args.id); return v && S.share && sharePdf(v); }
   if (d.act==='myDetails') return open('mine');
@@ -2037,6 +2077,7 @@ async function start(){
   window.claude.use('downloads').then(d => S.dl = d);
   window.claude.use('share').then(x => { S.share = x; if (x) render(); });
   window.claude.use('account').then(x => S.acct = x);
+  window.claude.use('mail').then(x => { S.mail = x; if (x) render(); }, () => {});
   for (const coll of COLLS) S.db.collection(coll).onSnapshot(snap => {
     S[coll] = new Map(snap.docs.map(d => [d.id, {...d.data(), id:d.id}]));
     S.ready[coll] = !snap.metadata.fromCache || S.ready[coll] === true;
