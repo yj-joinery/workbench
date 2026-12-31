@@ -498,10 +498,20 @@ function homeBookings(){
   const row = (x,d) => `<button class="hb" data-book="${esc(x.id)}" data-on="${d}"><span class="bt">${x.from ? `<b>${x.from}</b>` : '<small>any time</small>'}</span><span class="bn" dir="auto"><b>${esc(bookTitle(x))}</b>${x.type!=='other' && x.what ? ` <small>${esc(x.what)}</small>` : ''}</span></button>`;
   const day = (label, d, all, shown, word) => `<h3>${label} <small>${dayName(d)} ${dShort(d)}</small></h3>` + (!all.length ? '<p class="small muted">Nothing booked.</p>'
     : shown.map(x => row(x,d)).join('') + (all.length>shown.length ? `<button class="link more" data-tab="bookings">${shown.length ? `+ ${all.length-shown.length} more ${word}` : `${all.length} ${all.length===1?'booking':'bookings'}`}</button>` : ''));
+  const soonest = () => {
+    let h = '', room = MAX;
+    for (let n = 2; n <= 400 && room > 0; n++) {
+      const d = shift(t,n), all = dayBookings(d); if (!all.length) continue;
+      const shown = all.slice(0,room); room -= shown.length;
+      h += `<h3>${dayName(d)} <small>${dShort(d)}</small></h3>` + shown.map(x => row(x,d)).join('')
+        + (all.length>shown.length ? `<button class="link more" data-tab="bookings">+ ${all.length-shown.length} more that day</button>` : '');
+    }
+    return h ? '<p class="small muted">Nothing today or tomorrow. Next:</p>' + h : '<p class="small muted">Nothing booked.</p>';
+  };
   return `<section class="card booked"><h2><span>Bookings</span><button class="link" data-tab="bookings">See all</button></h2>
     ${late ? `<button class="link need" data-tab="bookings">${late} past ${late===1?'booking':'bookings'} to check off</button>` : ''}
     ${owe ? `<button class="link need" data-quotes="1">${owe} ${owe===1?'quote':'quotes'} for you to give</button>` : ''}
-    ${one.length||two.length ? day('Today', t, one, first, 'today') + day('Tomorrow', tom, two, next, 'tomorrow') : '<p class="small muted">Nothing booked today or tomorrow.</p>'}
+    ${one.length||two.length ? day('Today', t, one, first, 'today') + day('Tomorrow', tom, two, next, 'tomorrow') : soonest()}
     <button class="link" data-act="book">Add a booking</button></section>`;
 }
 function scheduleView(){
