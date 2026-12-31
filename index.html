@@ -429,6 +429,11 @@ const workFuel = m => m.category === 'Petrol' && m.miles > 0 ? Math.min(m.amount
 /* ---------- saving ---------- */
 const queue = new Map();
 let journal = null, note = '', undoable = [];
+document.addEventListener('change', e => {
+  if (e.target.id!=='category' || e.target.value!=='__mats') return;
+  const f = e.target.form, val = n => f.elements[n]?.value || '', {id, buy} = S.sheet.args;
+  openSheet('mats', {from:id, buy, pre:{date:val('date'), amt:val('amt').trim(), how:val('how'), what:val('note').trim()}});
+});
 function write(coll, id, data){
   if (journal && !journal.some(e => e.coll===coll && e.id===id)) journal.push({coll, id, before: S[coll].has(id) ? copy(S[coll].get(id)) : null});
   if (data) S[coll].set(id, data); else S[coll].delete(id);
@@ -751,7 +756,8 @@ const moveName = m => m.to==='bank' ? 'Cash paid into bank' : 'Cash drawn from b
 const moveRow = m => `<button class="item" data-move="${esc(m.id)}"><span class="l"><b>${moveName(m)}</b><small dir="auto">${esc(m.note||'')}</small></span><span class="r"><b>${gbp(m.amount)}</b></span></button>`;
 const offRow = m => `<button class="item" data-money="${esc(m.id)}"><span class="l"><b>${offName(m)}</b><small dir="auto">${esc([m.category==='Petrol' ? 'of '+gbp(m.amount) : '', m.note].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(-offEarnings(m))}</b></span></button>`;
 const moneyRow = m => `<button class="item" data-money="${esc(m.id)}"><span class="l"><b>${esc(catName(m.category))}</b><small dir="auto">${[howName(m.how), m.note, workFuel(m)?'work share '+gbp(workFuel(m)):''].filter(Boolean).map(esc).join(' · ')}</small></span><span class="r"><b class="${m.type==='in'?'good':''}">${m.type==='in'?'+':''}${gbp(m.amount)}</b></span></button>`;
-const moneyRows = () => [...list(S.money), ...list(S.moves).map(m => ({...m, type:'move'}))].filter(m => since(m.date)).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+const personal = m => !(m.type==='out' && m.category==='Tools and stock');
+const moneyRows = () => [...list(S.money), ...list(S.moves).map(m => ({...m, type:'move'}))].filter(m => since(m.date) && personal(m)).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 const pageHead = title => `<div class="shead"><h2>${title}</h2><button type="button" class="link" data-act="pageBack">Back</button></div>`;
 const byMonth = (rows, date, amount, line) => [...new Set(rows.map(r => date(r).slice(0,7)))].map(ym => { const month = rows.filter(r => date(r).startsWith(ym));
   return `<section class="card"><h2><span>${mName(ym)}</span><span>${gbp(sum(month, amount))}</span></h2>${month.map(line).join('')}</section>`; }).join('');
@@ -795,7 +801,7 @@ function moneyView(){
   <div class="kv" style="margin-top:8px"><span>Cash</span><b>${gbp(by('cash'))}</b></div><div class="kv"><span>Bank</span><b>${gbp(by('bank'))}</b></div>
   ${cats.map(([c,v]) => `<div style="margin-top:10px"><div style="display:flex;justify-content:space-between"><span>${esc(catName(c))}</span><b>${gbp(v)}</b></div><div class="bar"><i style="width:${total?Math.round(v/total*100):0}%"></i></div></div>`).join('')}
   <div class="kv" style="margin-top:12px"><span>Work share of petrol</span><b>${gbp(sum(outs,workFuel))}</b></div>
-  <p class="small muted" style="margin:8px 0 0">Overheads, and the work share of petrol, come off your earnings; other spending does not. Materials for a job go on that job. For anything else bought for a customer, use Materials for customers.</p></section>`;
+  <p class="small muted" style="margin:8px 0 0">Overheads are not counted here. They have their own list, and come off your earnings, as does the work share of petrol. Materials for a job go on that job.</p></section>`;
   return h;
 }
 /* ---------- totals ---------- */
@@ -928,9 +934,10 @@ function jobSections(j){
   if (j.payments?.length) sections.push({title:'Payments', cols:[['Date',1],['Kind',1.5],['Paid by',1],['Amount',1,'r']], rows:j.payments.map(x => [dShort(x.date), x.dep?'Deposit':'Payment', howName(x.how), P(x.amount)])});
   return sections;
 }
-function moneySections(){
-  const all = list(S.money).filter(m => since(m.date)).sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+function moneySections(own){
+  const all = list(S.money).filter(m => since(m.date) && (!own || personal(m))).sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   const c = flows(since,'cash'), b = flows(since,'bank'), f = flows(since);
+  if (own) for (const x of [c,b,f]) { x.cats = x.cats.filter(([n]) => n!=='Tools and stock'); x.spent -= x.cat('Tools and stock'); }
   const moves = list(S.moves).filter(m => since(m.date)).sort((x,y) => x.date.localeCompare(y.date));
   const out = [{title:'Money out and other money in', cols:[['Date',.9],['What for',1.4],['Cash or bank',1.1],['Note',2],['Out',1,'r'],['In',1,'r']], rows:all.map(m => [dShort(m.date), catName(m.category), howName(m.how), m.note||'', m.type==='out'?P(m.amount):'', m.type==='in'?P(m.amount):''])},
     {title:'Spending by type', cols:[['',2],['Cash',1,'r'],['Bank',1,'r'],['Total',1,'r']], rows:[...f.cats.map(([n,v]) => [catName(n), P(c.cat(n)), P(b.cat(n)), P(v)]), ...(f.cats.length?[bold(['Total', P(c.spent), P(b.spent), P(f.spent)])]:[])]}];
@@ -968,7 +975,7 @@ function report(a){
   if (a.kind==='bookings') return {file:'bookings-'+today(), title:'Bookings', sub:stamp, sections:bookingSections().filter(s => s.rows.length)};
   if (a.kind==='materials') return {file:'materials-'+today(), title:'Customer materials', sub:stamp, sections:[{title:'Materials', cols:[['Date',1],['Customer',1.5],['Item',2],['Bought from',1.5],['Paid with',1],['Cost',1,'r']], rows:boughtAll().map(({j,x}) => [dShort(x.date), labelOf(j), x.what||'', x.supplier||'', x.how ? howName(x.how) : '', P(x.amount)])}]};
   if (a.kind==='stock') return {file:'overheads-'+today(), title:'Overheads', sub:stamp, sections:[{title:'Overheads', cols:[['Date',1],['Item',4],['Paid with',1],['Cost',1,'r']], rows:stockAll().map(m => [dShort(m.date), m.note||'Overheads', m.how ? howName(m.how) : '', P(m.amount)])}]};
-  if (a.kind==='money') return {file:'spending-'+today(), title:'Spending', sub:stamp, sections:moneySections()};
+  if (a.kind==='money') return {file:'spending-'+today(), title:'Spending', sub:stamp, sections:moneySections(true)};
   const totalSections = r => totals(r).map(s => s.split ? {title:s.title, cols:[['',2.2],['Cash',1,'r'],['Bank',1,'r'],['Total',1,'r']], rows:s.rows.map(([n,v,b]) => { const row = [n, ...v.map(x => x==null?'':P(x))]; return b ? bold(row) : row; })} : pairs(s.title, s.rows));
   if (a.kind==='totals') { const r = range(); return {file:'totals-'+r.file, title:'Totals: '+r.title, sub:r.sub, sections:totalSections(r)}; }
   const times = list(S.time).filter(x => since(x.date)).sort((x,y) => x.date.localeCompare(y.date));
@@ -1256,7 +1263,7 @@ const area = (id,label,value='') => `<label class="f" for="${id}">${label}<texta
 const contact = (label, value) => value ? `<div class="kv"><span>${label}</span><b style="white-space:normal;text-align:right" dir="auto">${value}</b></div>` : '';
 const matRow = i => `<div class="mat">${field('mw'+i,'Item','','autocomplete="off" dir="auto"')}<div class="row2">${money$('ma'+i,'Cost (£)')}${field('ms'+i,'Bought from','','list="shops" autocomplete="off"')}</div>${howField('mh'+i, undefined, 'Paid with')}</div>`;
 
-const buyRow = (i, pre) => `<div class="mat">${picker('cu'+i,'Who is it for?', pre)}${field('wh'+i,'What was it? (optional)',pre?.what||'','autocomplete="off" dir="auto"')}${money$('ct'+i,'Cost (£)')}</div>`;
+const buyRow = (i, pre) => `<div class="mat">${picker('cu'+i,'Who is it for?', pre)}${field('wh'+i,'What was it? (optional)',pre?.what||'','autocomplete="off" dir="auto"')}${money$('ct'+i,'Cost (£)',pre?.amt||'')}</div>`;
 
 const myFields = me => field('my_name','Your name',me.name,'autocomplete="name"') + field('my_business','Business name (if you use one)',me.business,'autocomplete="off"') + '<p class="small muted" style="margin:0">Your logo prints while this reads Yaakov Jacobson, Joinery &amp; Repairs.</p>'
   + area('my_address','Your address',me.address) + field('my_phone','Phone',me.phone,'type="tel" autocomplete="tel"') + field('my_email','Email (optional)',me.email,'type="email" autocomplete="email"')
@@ -1323,11 +1330,12 @@ const SHEETS = {
       + '<div class="actions" style="margin-top:10px"><button class="btn primary" data-act="bought">Bought it: add the cost</button></div>'
       + '<div class="actions"><button class="btn" data-act="tickOff">Tick off, no cost</button><button class="btn" data-act="buyEdit">Change</button></div>';
   },
-  mats({n=1,buy,key}){
-    const want = buy ? S.tobuy.get(buy) : personRec(key && people().get(key));
-    return form('Materials for customers', '<p class="small muted" style="margin:0">When you add their job, these can go straight onto it.</p>' + field('date','Date bought',today(),'type="date"') + field('shop','Bought from','','list="shops" autocomplete="off"') + dl('shops',SHOPS) + howField('how', undefined, 'Paid with')
+  mats({n=1,buy,key,pre}){
+    const base = buy ? S.tobuy.get(buy) : personRec(key && people().get(key));
+    const want = pre ? {...base, what:pre.what || base?.what || '', amt:pre.amt} : base;
+    return form('Materials for customers', '<p class="small muted" style="margin:0">When you add their job, these can go straight onto it.</p>' + field('date','Date bought',pre?.date || today(),'type="date"') + field('shop','Bought from','','list="shops" autocomplete="off"') + dl('shops',SHOPS) + howField('how', pre?.how || undefined, 'Paid with')
       + `<div id="buys">${Array.from({length:n},(_,i)=>buyRow(i, i?null:want)).join('')}</div><button type="button" class="link" data-act="addbuy">Add another customer or item</button>`
-      + money$('own','Part of the receipt for yourself (£, optional)') + '<p class="verdict" id="mtotal"></p>');
+      + money$('own','Your overheads on the same receipt (£, optional)') + '<p class="verdict" id="mtotal"></p>');
   },
   jobForm({id,date,rows=0,key,booking}){
     const bk = booking ? S.bookings.get(booking) : null;
@@ -1538,7 +1546,7 @@ const SHEETS = {
     const m = id ? S.money.get(id) : {category:cat || (want?'Tools and stock':'Petrol'),date:today(),note:want?.what||'',amount:NaN,miles:'',type:'out'};
     if (m.type==='in') return SHEETS.in({id});
     const cats = CATS.includes(m.category) ? CATS : [...CATS, m.category];
-    return form(id?'Edit money out':'Money out', `<label class="f" for="category">What for?<select id="category" name="category">${cats.map(c=>`<option value="${esc(c)}" ${c===m.category?'selected':''}>${esc(catName(c))}</option>`).join('')}</select></label>`
+    return form(id?'Edit money out':'Money out', `<label class="f" for="category">What for?<select id="category" name="category">${['<option value="__mats">Customer materials</option>', ...cats.map(c=>`<option value="${esc(c)}" ${c===m.category?'selected':''}>${esc(catName(c))}</option>`)].join('')}</select></label>`
       + money$('amt','Amount (£)', Number.isFinite(m.amount)?plain(m.amount):'')
       + howField('how', m.how, 'Paid with')
       + `<div id="milesbox">${field('miles','Work miles since last fill-up (leave empty if only local)',m.miles||'','inputmode="decimal" autocomplete="off"')}<p class="small muted" id="share" style="margin:6px 0 0"></p></div>`
@@ -1816,6 +1824,7 @@ function submit(f){
     }
     if (own) { const id = uid(); write('money', id, {id, type:'out', how:h, amount:own, date, note:shop, category:'Tools and stock'}); }
     if (args.buy) write('tobuy', args.buy, null);
+    if (args.from) write('money', args.from, null);   /* it was entered as money out first */
     const back = sum(rows, r => r.a);
     goBack();
     return toast(`Saved. ${names.size>1 ? 'They owe' : [...added.values()][0].name+' owes'} you ${gbp(back)}.${since(date)?'':' Look under Jobs, Owes you.'}`);
@@ -1944,7 +1953,7 @@ function submit(f){
     const h = needHow(); if (!h) return;
     const m = {id: old?.id || uid(), type, how:h, amount:a, date:v('date'), note:v('note'), category: type==='in' ? (old?.category || 'Money in') : v('category')};
     if (m.category==='Petrol' && num('miles')>0) { m.miles = num('miles'); m.fuelP = old?.fuelP ?? cfg().fuelP; }
-    write('money', m.id, m); if (args.buy) write('tobuy', args.buy, null); goBack(); return toast('Saved.');
+    write('money', m.id, m); if (args.buy) write('tobuy', args.buy, null); goBack(); return toast(m.category==='Tools and stock' ? 'Saved under Overheads.' : 'Saved.');
   }
   if (name==='time') {
     const h = time(); if (!(h>0)) return fail('Enter how long, in hours or minutes.');
