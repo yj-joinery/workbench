@@ -744,11 +744,23 @@ const moveName = m => m.to==='bank' ? 'Cash paid into bank' : 'Cash drawn from b
 const moveRow = m => `<button class="item" data-move="${esc(m.id)}"><span class="l"><b>${moveName(m)}</b><small dir="auto">${esc(m.note||'')}</small></span><span class="r"><b>${gbp(m.amount)}</b></span></button>`;
 const offRow = m => `<button class="item" data-money="${esc(m.id)}"><span class="l"><b>${offName(m)}</b><small dir="auto">${esc([m.category==='Petrol' ? 'of '+gbp(m.amount) : '', m.note].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(-offEarnings(m))}</b></span></button>`;
 const moneyRow = m => `<button class="item" data-money="${esc(m.id)}"><span class="l"><b>${esc(m.category)}</b><small dir="auto">${[howName(m.how), m.note, workFuel(m)?'work share '+gbp(workFuel(m)):''].filter(Boolean).map(esc).join(' · ')}</small></span><span class="r"><b class="${m.type==='in'?'good':''}">${m.type==='in'?'+':''}${gbp(m.amount)}</b></span></button>`;
+const moneyRows = () => [...list(S.money), ...list(S.moves).map(m => ({...m, type:'move'}))].filter(m => since(m.date)).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 const pageHead = title => `<div class="shead"><h2>${title}</h2><button type="button" class="link" data-act="pageBack">Back</button></div>`;
 const byMonth = (rows, date, amount, line) => [...new Set(rows.map(r => date(r).slice(0,7)))].map(ym => { const month = rows.filter(r => date(r).startsWith(ym));
   return `<section class="card"><h2><span>${mName(ym)}</span><span>${gbp(sum(month, amount))}</span></h2>${month.map(line).join('')}</section>`; }).join('');
 const listDownload = (kind, any) => any && S.dl ? `<div class="actions"><button class="btn" data-dl="${kind}">Download this list</button></div>` : '';
 const PAGES = {
+  spending(){
+    const all = moneyRows();
+    let h = pageHead('All spending') + '<div class="actions"><button class="btn primary" data-act="out">Money out</button></div>';
+  for (const ym of [...new Set(all.map(m => m.date.slice(0,7)))]) {
+    const rows = all.filter(m => m.date.startsWith(ym));
+    h += `<div class="month"><h2>${mName(ym)}</h2><span class="small muted">${gbp(sum(rows.filter(m=>m.type==='out'),m=>m.amount))} out</span></div><section class="card">${rows.map((m,i) => `${i && rows[i-1].date===m.date ? '' : `<button class="dayhead" data-day="${m.date}"><span>${dayName(m.date)} ${dShort(m.date)}</span><span>${gbp(sum(rows.filter(x => x.date===m.date && x.type==='out'),x=>x.amount))} out</span></button>`}${m.type==='move' ? moveRow(m) : moneyRow(m)}`).join('')}</section>`;
+  }
+  if (!all.length) h += '<p class="muted">Nothing recorded yet.</p>';
+  else h += '<div class="actions"><button class="btn" data-dl="money">Download spending</button></div>';
+    return h;
+  },
   materials(){
     const rows = boughtAll();
     return pageHead('Customer materials') + '<div class="actions"><button class="btn primary" data-act="mats">Materials for customers</button></div>'
@@ -766,24 +778,17 @@ const openPage = name => { S.from_y = scrollY; S.sub = name; render(); scrollTo(
 const leavePage = () => { S.sub = ''; render(); scrollTo(0, S.from_y||0); };
 function moneyView(){
   if (S.sub && PAGES[S.sub]) return PAGES[S.sub]();
-  const all = [...list(S.money), ...list(S.moves).map(m => ({...m, type:'move'}))].filter(m => since(m.date)).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
-  const outs = all.filter(m => m.type==='out'), total = sum(outs,m=>m.amount), by = h => sum(outs.filter(m => m.how===h), m => m.amount);
+  const outs = moneyRows().filter(m => m.type==='out'), total = sum(outs,m=>m.amount), by = h => sum(outs.filter(m => m.how===h), m => m.amount);
   const cats = [...new Set(outs.map(m=>m.category))].map(c => [c, sum(outs.filter(m=>m.category===c),m=>m.amount)]).sort((a,b)=>b[1]-a[1]);
   let h = `<div class="actions"><button class="btn primary" data-act="out">Money out</button><button class="btn" data-act="in">Other money in</button></div>
   <div class="actions"><button class="btn" data-act="mats">Materials for customers</button></div>
   <div class="actions"><button class="btn" data-act="move">Move money between cash and bank</button></div>
-  <h3 style="margin:16px 0 0">Material lists</h3><div class="actions"><button class="btn" data-act="matList">For customers</button><button class="btn" data-act="stockList">Overheads</button></div>
+  <h3 style="margin:16px 0 0">Lists</h3><div class="actions"><button class="btn" data-act="spendList">All spending</button></div><div class="actions"><button class="btn" data-act="matList">For customers</button><button class="btn" data-act="stockList">Overheads</button></div>
   <section class="card"><h2><span>Spent</span><span>${gbp(total)}</span></h2>
   <div class="kv" style="margin-top:8px"><span>Cash</span><b>${gbp(by('cash'))}</b></div><div class="kv"><span>Bank</span><b>${gbp(by('bank'))}</b></div>
   ${cats.map(([c,v]) => `<div style="margin-top:10px"><div style="display:flex;justify-content:space-between"><span>${esc(c)}</span><b>${gbp(v)}</b></div><div class="bar"><i style="width:${total?Math.round(v/total*100):0}%"></i></div></div>`).join('')}
   <div class="kv" style="margin-top:12px"><span>Work share of petrol</span><b>${gbp(sum(outs,workFuel))}</b></div>
   <p class="small muted" style="margin:8px 0 0">Tools and stock, and the work share of petrol, come off your earnings; other spending does not. Materials for a job go on that job. For anything else bought for a customer, use Materials for customers.</p></section>`;
-  for (const ym of [...new Set(all.map(m => m.date.slice(0,7)))]) {
-    const rows = all.filter(m => m.date.startsWith(ym));
-    h += `<div class="month"><h2>${mName(ym)}</h2><span class="small muted">${gbp(sum(rows.filter(m=>m.type==='out'),m=>m.amount))} out</span></div><section class="card">${rows.map((m,i) => `${i && rows[i-1].date===m.date ? '' : `<button class="dayhead" data-day="${m.date}"><span>${dayName(m.date)} ${dShort(m.date)}</span><span>${gbp(sum(rows.filter(x => x.date===m.date && x.type==='out'),x=>x.amount))} out</span></button>`}${m.type==='move' ? moveRow(m) : moneyRow(m)}`).join('')}</section>`;
-  }
-  if (!all.length) h += '<p class="muted">Nothing recorded yet.</p>';
-  else h += '<div class="actions"><button class="btn" data-dl="money">Download spending</button></div>';
   return h;
 }
 /* ---------- totals ---------- */
@@ -2026,6 +2031,7 @@ function onClick(e){
     return toast(priced(j) ? `Put on this job. The total is still ${gbp(j.price)}.` : 'Put on this job.');
   }
   if (d.act==='mats') return openSheet('mats');
+  if (d.act==='spendList') return openPage('spending');
   if (d.act==='matList') return openPage('materials');
   if (d.act==='stockList') return openPage('stock');
   if (d.act==='pageBack') return leavePage();
