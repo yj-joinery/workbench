@@ -1023,7 +1023,7 @@ function drawInvoice(v){
   if (paid) { sumRow('Already paid', gbp(paid)); sumRow('Left to pay', gbp(due), 700, 34); }
   y += 20;
   if (due<=0) para('Paid in full. Thank you.', M, W-2*M, 30, 700);
-  else if (me.pay) { room(80); para('How to pay', M, W-2*M, 22, 600, '#53625c'); para(me.pay, M, W-2*M); }
+  else if (me.pay) { room(80); para(me.pay, M, W-2*M); }
   if (v.note) { y += 20; para(v.note, M, W-2*M); }
   if (pages.length>1) pages.forEach((cv,i) => { g = cv.getContext('2d'); g.textBaseline = 'top'; font(20); text('Invoice '+v.no+' · page '+(i+1)+' of '+pages.length, W-M, H_-48, 'right', '#53625c'); });
   return pages;
