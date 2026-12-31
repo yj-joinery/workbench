@@ -1238,7 +1238,8 @@ const SHEETS = {
     if (!other) {
       const rows = contact('Phone', p?.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g,''))}">${esc(p.phone)}</a>` : '') + contact('Address', addressRow(p?.address)) + contact('Price agreed', Number.isFinite(b.price)?gbp(b.price):'') + contact('Deposit held', held(k)?gbp(held(k)):'') + contact('Owes you', dueOf(k)?gbp(dueOf(k)):'');
       if (rows) h += `<section class="card">${rows}</section>`;
-      h += `<section class="card"><h2>To buy for them</h2>${list(S.tobuy).filter(x => x.customer && keyOf(x)===k).map(buyLine).join('')}<button class="link" data-act="buyFor" data-key="${esc(k)}">Add something to buy</button></section>`;
+      const got = bought(k).map(m => `<button class="item" data-job="${esc(m.id)}"><span class="l"><b dir="auto">${esc(m.what)}</b><small dir="auto">${esc(['Bought '+dShort(m.date), m.costs?.[0]?.supplier].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(calc(m).all)}</b></span></button>`).join('');
+      h += `<section class="card"><h2>Materials for them</h2>${list(S.tobuy).filter(x => x.customer && keyOf(x)===k).map(buyLine).join('')}${got}<div style="display:flex;flex-wrap:wrap;column-gap:24px"><button class="link" data-act="buyFor" data-key="${esc(k)}">Add something to buy</button><button class="link" data-act="boughtFor" data-key="${esc(k)}">Add something bought</button></div></section>`;
       h += `<div class="actions"><button class="btn" data-paid="${esc(k)}">Got paid or deposit</button></div>`;
     }
     return h + (b.weekly ? '<div class="actions"><button class="btn" data-act="skipOne">Not this week</button><button class="btn danger" data-del="bookings">Remove every week</button></div>'
@@ -1288,8 +1289,8 @@ const SHEETS = {
       + '<div class="actions" style="margin-top:10px"><button class="btn primary" data-act="bought">Bought it: add the cost</button></div>'
       + '<div class="actions"><button class="btn" data-act="tickOff">Tick off, no cost</button><button class="btn" data-act="buyEdit">Change</button></div>';
   },
-  mats({n=1,buy}){
-    const want = buy ? S.tobuy.get(buy) : null;
+  mats({n=1,buy,key}){
+    const want = buy ? S.tobuy.get(buy) : personRec(key && people().get(key));
     return form('Materials for customers', '<p class="small muted" style="margin:0">When you add their job, these can go straight onto it.</p>' + field('date','Date bought',today(),'type="date"') + field('shop','Bought from','','list="shops" autocomplete="off"') + dl('shops',SHOPS) + howField('how', undefined, 'Paid with')
       + `<div id="buys">${Array.from({length:n},(_,i)=>buyRow(i, i?null:want)).join('')}</div><button type="button" class="link" data-act="addbuy">Add another customer or item</button>`
       + money$('own','Part of the receipt for yourself (£, optional)') + '<p class="verdict" id="mtotal"></p>');
@@ -2050,6 +2051,7 @@ function onClick(e){
   if (d.act==='quoteEdit') return openSheet('quoteForm',{id:S.sheet.args.id});
   if (d.act==='newBuy') return openSheet('buy');
   if (d.act==='buyFor') return openSheet('buy',{key:d.key});
+  if (d.act==='boughtFor') { const b = S.bookings.get(S.sheet.args.id); return b?.type==='big' && S.jobs.has(b.jobId) ? openSheet('cost',{id:b.jobId, back:true}) : openSheet('mats',{key:d.key}); }
   if (d.act==='buyEdit') return openSheet('buy',{id:S.sheet.args.id});
   if (d.act==='bought') { const x = S.tobuy.get(S.sheet.args.id); if (!x) return; return openSheet(x.customer?'mats':'out', {buy:x.id}); }
   if (d.act==='tickOff') { write('tobuy', S.sheet.args.id, null); goBack(); return toast('Ticked off.'); }
