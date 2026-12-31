@@ -152,16 +152,24 @@ document.addEventListener('click', e => {
   if (what === 'signout') leave();
 });
 
-/* ---------- the phone's back button closes the open screen instead of leaving the app ---------- */
+/* ---------- the phone's back button goes back one screen instead of leaving the app ---------- */
 function backButton() {
-  const overlay = $('#overlay'); let pushed = false, ours = false;
-  new MutationObserver(() => {
-    if (!overlay.hidden && !pushed) { pushed = true; history.pushState({ sheet: 1 }, ''); }
-    else if (overlay.hidden && pushed) { pushed = false; ours = true; history.back(); }
-  }).observe(overlay, { attributes: true, attributeFilter: ['hidden'] });
+  const overlay = $('#overlay');
+  let have = 0, moving = false;   // history entries added for the screens that are open
+  const want = () => overlay.hidden ? 0 : Number(overlay.dataset.depth || 1);
+  function sync() {
+    if (moving) return;
+    const n = want();
+    while (have < n) history.pushState({ sheet: ++have }, '');
+    if (have > n) { const by = n - have; have = n; moving = true; history.go(by); }
+  }
+  new MutationObserver(sync).observe(overlay, { attributes: true, attributeFilter: ['hidden', 'data-depth'] });
   addEventListener('popstate', () => {
-    if (ours) { ours = false; return; }
-    if (pushed) { pushed = false; $('#sheet [data-act=close]')?.click(); if (!overlay.hidden) overlay.hidden = true; }
+    if (moving) { moving = false; return sync(); }
+    if (!have) return;
+    have--;
+    const close = $('#sheet [data-act=close]');
+    if (close) close.click(); else overlay.hidden = true;
   });
 }
 

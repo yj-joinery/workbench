@@ -161,7 +161,7 @@ const CATS = ['Petrol','Tools and stock','Insurance','Finance','Loan','Car','Hol
 const SHOPS = ['Toolstation','Screwfix','B and Q','Amazon','Building Materials Nationwide','Worker'];
 const COLLS = ['jobs','money','time','settings','deposits','customers','moves','bookings','quotes','tobuy','invoices'];
 const DEF = {startDate:'2026-12-27',bank:0,fuelP:15,lastCount:null};
-const S = {jobs:new Map(),money:new Map(),time:new Map(),settings:new Map(),deposits:new Map(),customers:new Map(),moves:new Map(),bookings:new Map(),quotes:new Map(),tobuy:new Map(),invoices:new Map(),bview:'schedule',asking:null,span:'week',step:0,from:'',to:'',q:'',osort:(() => { try { return localStorage.getItem('osort') || 'amount'; } catch { return 'amount'; } })(),csort:(() => { try { return localStorage.getItem('csort') || 'name'; } catch { return 'name'; } })(),ready:{},week:0,tab:'home',filter:'all',db:null,dl:null,sheet:null,failed:''};
+const S = {jobs:new Map(),money:new Map(),time:new Map(),settings:new Map(),deposits:new Map(),customers:new Map(),moves:new Map(),bookings:new Map(),quotes:new Map(),tobuy:new Map(),invoices:new Map(),bview:'schedule',asking:null,span:'week',step:0,from:'',to:'',q:'',osort:(() => { try { return localStorage.getItem('osort') || 'amount'; } catch { return 'amount'; } })(),csort:(() => { try { return localStorage.getItem('csort') || 'name'; } catch { return 'name'; } })(),ready:{},week:0,tab:'home',filter:'all',db:null,dl:null,sheet:null,stack:[],failed:''};
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -449,9 +449,12 @@ function tracked(fn){
 }
 function undo(){
   const done = undoable; undoable = [];
+  const path = S.sheet ? [...S.stack, S.sheet] : [];
   closeSheet();
   for (const e of [...done].reverse()) write(e.coll, e.id, e.before);
   showToast('Undone.');
+  const keep = path.filter(x => HUBS.includes(x.name) && stillThere(x)), top = keep.pop();
+  if (top) { S.stack = keep; show(top.name, top.args); }
 }
 const isReady = () => COLLS.every(c => S.ready[c]);
 
@@ -1173,7 +1176,7 @@ function saveFile(kind){
   const failed = err => { if (err?.code!=='declined') toast(err?.code==='host_unavailable' ? "This app can't save files. Open it in a web browser to download." : "Couldn't download here. Try opening this in a web browser."); };
   try {
     const rep = report(S.sheet.args);
-    S.dl.save({filename:rep.file+'.'+kind, data: kind==='pdf' ? pdfOf(rep) : csvOf(rep)}).then(closeSheet).catch(failed);
+    S.dl.save({filename:rep.file+'.'+kind, data: kind==='pdf' ? pdfOf(rep) : csvOf(rep)}).then(goBack).catch(failed);
   } catch (e) { console.error(e); failed(e); }
 }
 
@@ -1194,7 +1197,7 @@ function timeField(id, hours){
 const money$ = (id,label,value='',extra='') => field(id,label,value,`inputmode="decimal" autocomplete="off" placeholder="0.00" ${extra}`);
 const tick = (id,label,on) => `<label class="c" for="${id}"><input type="checkbox" id="${id}" name="${id}" ${on?'checked':''}>${label}</label>`;
 const dl = (id,items) => `<datalist id="${id}">${[...new Set(items.filter(Boolean))].map(v=>`<option value="${esc(v)}">`).join('')}</datalist>`;
-const head = title => `<div class="shead"><h2 id="stitle" dir="auto">${title}</h2><button type="button" class="link" data-act="close">Close</button></div>`;
+const head = title => `<div class="shead"><h2 id="stitle" dir="auto">${title}</h2><button type="button" class="link" data-act="close">${S.stack.length?'Back':'Close'}</button></div>`;
 const form = (title, body, save='Save', del='') => head(title) + `<form novalidate>${body}<p class="err" role="alert"></p><div class="actions" style="margin:6px 0 0"><button class="btn primary" type="submit">${save}</button>${del?`<button type="button" class="btn danger" data-del="${del}">Delete</button>`:''}</div></form>`;
 const splitFields = hint => `<p class="small muted" style="margin:10px 0 0">${hint}</p><div class="row2">${money$('pcash','Cash (£)')}${money$('pbank','Bank (£)')}</div>`;
 const paidChoice = legend => howField('paidhow', '', legend, true, true) + `<div id="splitbox" hidden>${splitFields('Type each part. Leave one empty if there was none.')}</div>`;
@@ -1532,8 +1535,33 @@ const SHEETS = {
 };
 
 function drawSheet(){ $('#sheet').innerHTML = SHEETS[S.sheet.name](S.sheet.args); afterDraw(); }
-function openSheet(name, args={}){ S.sheet = {name,args}; $('#overlay').hidden = false; drawSheet(); $('#sheet').scrollTop = 0; $('#sheet button')?.focus(); }
-function closeSheet(){ S.sheet = null; $('#overlay').hidden = true; $('#sheet').innerHTML = ''; }
+// screens you can come back to; a filled-in form is not one of them
+const HUBS = ['job','day','cust','booking','quote','buyItem','invoice','unmarked','settings','count'];
+const sameScreen = (a,b) => a.name===b.name && ['id','key','date'].every(k => a.args[k]===b.args[k]);
+function stillThere({name,args}){
+  const coll = {job:'jobs', booking:'bookings', quote:'quotes', buyItem:'tobuy', invoice:'invoices'}[name];
+  return coll ? S[coll].has(args.id) : name!=='cust' || people().has(args.key);
+}
+function show(name, args, scroll=0){
+  S.sheet = {name,args};
+  const o = $('#overlay'); o.dataset.depth = S.stack.length+1; o.hidden = false;
+  drawSheet(); $('#sheet').scrollTop = scroll; $('#sheet button')?.focus({preventScroll:true});
+}
+function openSheet(name, args={}){
+  const next = {name,args}; let scroll = 0;
+  if (!S.sheet) S.stack = [];
+  else {
+    const i = S.stack.findIndex(x => sameScreen(x,next));
+    if (i>=0) { scroll = S.stack[i].scroll; S.stack.length = i; }
+    else if (HUBS.includes(S.sheet.name) && !sameScreen(S.sheet,next)) S.stack.push({...S.sheet, scroll:$('#sheet').scrollTop});
+  }
+  show(name, args, scroll);
+}
+function goBack(){
+  let x; while ((x = S.stack.pop()) && !stillThere(x));
+  return x ? show(x.name, x.args, x.scroll) : closeSheet();
+}
+function closeSheet(){ S.sheet = null; S.stack = []; const o = $('#overlay'); o.hidden = true; o.dataset.depth = 0; $('#sheet').innerHTML = ''; }
 function wireCombo(input){
   const open = () => { showOptions(input); $('#'+input.id+'list').scrollIntoView({block:'nearest'}); };
   input.addEventListener('click', open);   /* not on focus: the sheet would move before the tap finished */
@@ -1655,15 +1683,15 @@ function submit(f){
     const old = args.id ? S.bookings.get(args.id) : null, id = old?.id || uid();
     write('bookings', id, {id, type, customer, cid, what, date, from, to, price, note:v('note'), weekly, skip:(weekly && old?.skip) || [], jobId:linked?.id || ''});
     if (args.quote) write('quotes', args.quote, null);
-    closeSheet(); return toast(!date ? 'Saved under "No date yet".' : weekly ? 'Booked every '+dayName(date)+'.' : 'Booked for '+dayName(date)+' '+dShort(date)+'.');
+    goBack(); return toast(!date ? 'Saved under "No date yet".' : weekly ? 'Booked every '+dayName(date)+'.' : 'Booked for '+dayName(date)+' '+dShort(date)+'.');
   }
   if (name==='quoteDone') {
-    const b = S.bookings.get(args.id); if (!b) return closeSheet();
+    const b = S.bookings.get(args.id); if (!b) return goBack();
     const h = time(); if (Number.isNaN(h)) return fail('Hours and minutes need to be numbers.');
     let price = null; if (v('price')!=='') { price = need('price','the price'); if (price==null) return; }
     if (h>0) { const id = uid(); write('time', id, {id, type:'quote', date:v('date'), hours:h, customer:b.customer, cid:b.cid, note:b.what||''}); }
     if (on('waiting')) { const id = uid(); write('quotes', id, {id, customer:b.customer, cid:b.cid, what:b.what||'', price, date:v('date'), note:v('note')}); }
-    write('bookings', b.id, null); closeSheet(); return toast(!on('waiting') ? 'Saved.' : price==null ? 'Saved under Quotes, waiting for your price.' : 'Saved under Quotes, waiting for their answer.');
+    write('bookings', b.id, null); goBack(); return toast(!on('waiting') ? 'Saved.' : price==null ? 'Saved under Quotes, waiting for your price.' : 'Saved under Quotes, waiting for their answer.');
   }
   if (name==='mine' || name==='invoiceForm') {
     let me = myDetails();
@@ -1673,7 +1701,7 @@ function submit(f){
       if (!me.name) return fail('Enter your name.');
       if (!me.address) return fail('Enter your address. An invoice needs it.');
     }
-    if (name==='mine') { write('settings','invoice',me); closeSheet(); return toast('Saved.'); }
+    if (name==='mine') { write('settings','invoice',me); goBack(); return toast('Saved.'); }
     const old = args.id ? S.invoices.get(args.id) : null;
     const k = old ? keyOf(old) : args.job ? keyOf(S.jobs.get(args.job)) : args.key, p = people().get(k);
     const lines = [];
@@ -1704,14 +1732,14 @@ function submit(f){
     let price = null; if (v('price')!=='') { price = need('price','the price'); if (price==null) return; }
     settle(w);
     const id = args.id || uid();
-    write('quotes', id, {id, customer:w.name, cid:w.cid, what:v('what'), price, date:v('date'), note:v('note'), no:S.quotes.get(id)?.no || ''}); closeSheet(); return toast('Saved.');
+    write('quotes', id, {id, customer:w.name, cid:w.cid, what:v('what'), price, date:v('date'), note:v('note'), no:S.quotes.get(id)?.no || ''}); goBack(); return toast('Saved.');
   }
   if (name==='buy') {
     if (!v('what')) return fail('Say what you need.');
     const w = who(f,'customer'); if (w.error) return fail(w.error);
     settle(w);
     const id = args.id || uid();
-    write('tobuy', id, {id, what:v('what'), customer:w.name, cid:w.cid, date:S.tobuy.get(id)?.date || today()}); closeSheet(); return toast('Saved.');
+    write('tobuy', id, {id, what:v('what'), customer:w.name, cid:w.cid, date:S.tobuy.get(id)?.date || today()}); goBack(); return toast('Saved.');
   }
   if (name==='mats') {
     const rows = [];
@@ -1738,7 +1766,7 @@ function submit(f){
     if (own) { const id = uid(); write('money', id, {id, type:'out', how:h, amount:own, date, note:shop, category:'Tools and stock'}); }
     if (args.buy) write('tobuy', args.buy, null);
     const back = sum(rows, r => r.a);
-    closeSheet();
+    goBack();
     return toast(`Saved. ${names.size>1 ? 'They owe' : [...added.values()][0].name+' owes'} you ${gbp(back)}.${since(date)?'':' Look under Jobs, Owes you.'}`);
   }
   if (name==='jobForm') {
@@ -1796,7 +1824,7 @@ function submit(f){
     let over = 0; for (const [h,a] of parts) over += receive(who_, a, v('date'), '', j, h);
     if (over) toast(`${gbp(over)} more than was left, kept as a deposit.`);
     else toast('Payment saved.');
-    return args.back ? openSheet('job',{id:j.id}) : closeSheet();
+    return args.back ? openSheet('job',{id:j.id}) : goBack();
   }
   if (name==='paid') {
     const w = who(f,'who'); if (w.error) return fail(w.error);
@@ -1806,7 +1834,7 @@ function submit(f){
     settle(w);
     const total = sum(parts, x => x[1]);
     let over = 0; for (const [h,a] of parts) over += receive(w, a, v('date'), v('note'), null, h);
-    closeSheet(); return toast(over===total ? 'Saved as a deposit.' : over ? `Saved. ${gbp(over)} is kept as a deposit.` : 'Payment saved.');
+    goBack(); return toast(over===total ? 'Saved as a deposit.' : over ? `Saved. ${gbp(over)} is kept as a deposit.` : 'Payment saved.');
   }
   if (name==='price') {
     const price = need('price', 'the price'); if (price==null) return;
@@ -1815,11 +1843,11 @@ function submit(f){
     const used = on('usedep') ? takeDeposits(j, keyOf(j)) : null;
     const extra = addPaid(j, paid.mode, paid.parts, today());
     write('jobs', j.id, j); used?.(); extra();
-    if (args.back) openSheet('job',{id:j.id}); else closeSheet();
+    if (args.back) openSheet('job',{id:j.id}); else goBack();
     return toast('Price saved.');
   }
   if (name==='line') {
-    const j = copy(S.jobs.get(args.id)), x = (j[args.list]||[]).find(x => x.id===args.item); if (!x) return closeSheet();
+    const j = copy(S.jobs.get(args.id)), x = (j[args.list]||[]).find(x => x.id===args.item); if (!x) return goBack();
     const cost = () => sum(j.costs||[], c => c.amount), before = cost();
     if (args.list==='log') { const h = time(); if (!(h>0)) return fail('Enter how long, in hours or minutes.'); x.hours = h; }
     else {
@@ -1841,9 +1869,9 @@ function submit(f){
   }
   if (name==='dep') {
     const a = need('amt','the amount'); if (a==null) return;
-    const d = S.deposits.get(args.id); if (!d) return closeSheet();
+    const d = S.deposits.get(args.id); if (!d) return goBack();
     const h = needHow(); if (!h) return;
-    write('deposits', d.id, {...d, amount:a, date:v('date'), note:v('note'), how:h}); closeSheet(); return toast('Saved.');
+    write('deposits', d.id, {...d, amount:a, date:v('date'), note:v('note'), how:h}); goBack(); return toast('Saved.');
   }
   if (name==='cost') {
     const a = need('amt','the amount'); if (a==null) return;
@@ -1865,20 +1893,20 @@ function submit(f){
     const h = needHow(); if (!h) return;
     const m = {id: old?.id || uid(), type, how:h, amount:a, date:v('date'), note:v('note'), category: type==='in' ? (old?.category || 'Money in') : v('category')};
     if (m.category==='Petrol' && num('miles')>0) { m.miles = num('miles'); m.fuelP = old?.fuelP ?? cfg().fuelP; }
-    write('money', m.id, m); if (args.buy) write('tobuy', args.buy, null); closeSheet(); return toast('Saved.');
+    write('money', m.id, m); if (args.buy) write('tobuy', args.buy, null); goBack(); return toast('Saved.');
   }
   if (name==='time') {
     const h = time(); if (!(h>0)) return fail('Enter how long, in hours or minutes.');
     const w = who(f,'customer'); if (w.error) return fail(w.error);
     settle(w);
     const x = {id: args.id || uid(), type: f.querySelector('input[name=type]:checked').value, date:v('date'), hours:h, customer:w.name, cid:w.cid, note:v('note')};
-    write('time', x.id, x); closeSheet(); return toast('Saved.');
+    write('time', x.id, x); goBack(); return toast('Saved.');
   }
   if (name==='move') {
     const to = how('to'); if (!to) return fail('Choose which way the money went.');
     const a = need('amt','the amount'); if (a==null) return;
     const m = {id: args.id || uid(), to, amount:a, date:v('date'), note:v('note')};
-    write('moves', m.id, m); closeSheet(); return toast('Saved.');
+    write('moves', m.id, m); goBack(); return toast('Saved.');
   }
   if (name==='count' || name==='settings') {
     const vals = {};
@@ -1892,7 +1920,7 @@ function submit(f){
       if (!v('startDate')) return fail('Pick the date your records start.');
       write('settings','main',{...cfg(), ...vals, startDate:v('startDate'), fuelP:fp});
     }
-    closeSheet(); return toast('Saved.');
+    goBack(); return toast('Saved.');
   }
 }
 
@@ -1910,7 +1938,7 @@ function onClick(e){
   if (!b) { if (e.target.id==='overlay') closeSheet(); return; }
   const d = b.dataset;
   if (d.tab) { S.tab = d.tab; S.picked = ''; S.week = 0; S.step = 0; S.bview = 'schedule'; render(); scrollTo(0,0); return; }
-  if (d.act==='close') return closeSheet();
+  if (d.act==='close') return goBack();
   if (d.act==='zoom') return void b.classList.toggle('big');
   if (b.type==='submit' && b.closest('form')) return;
   if (!isReady()) return toast('Still loading your records. Try again in a moment.');
@@ -1973,7 +2001,7 @@ function onClick(e){
       const m = {id:uid(), type: gap>0?'in':'out', how, amount:Math.abs(gap), date:today(), category:'Difference', note:'Written off after counting'};
       write('money', m.id, m);
     }
-    const q = pots(); write('settings','main',{...cfg(), lastCount:{...l, expected:shouldHold(), expectedBank:q.bank, expectedCash:q.cash}}); closeSheet(); return toast('Now level.');
+    const q = pots(); write('settings','main',{...cfg(), lastCount:{...l, expected:shouldHold(), expectedBank:q.bank, expectedCash:q.cash}}); goBack(); return toast('Now level.');
   }
   if (d.book) return openSheet('booking',{id:d.book, on:d.on||''});
   if (d.bookday) return openSheet('book',{date:d.bookday});
@@ -1990,7 +2018,7 @@ function onClick(e){
   if (d.act==='bookEdit') return openSheet('book',{id:S.sheet.args.id});
   if (d.act==='bookFor') return openSheet('book',{key:S.sheet.args.key});
   if (d.act==='bookJob') return openSheet('book',{job:S.sheet.args.id});
-  if (d.act==='skipOne') { const b = copy(S.bookings.get(S.sheet.args.id)); (b.skip ||= []).push(S.sheet.args.on || b.date); write('bookings', b.id, b); closeSheet(); return toast('Removed for that week.'); }
+  if (d.act==='skipOne') { const b = copy(S.bookings.get(S.sheet.args.id)); (b.skip ||= []).push(S.sheet.args.on || b.date); write('bookings', b.id, b); goBack(); return toast('Removed for that week.'); }
   if (d.act==='invJob') return openSheet('invoiceForm',{job:S.sheet.args.id});
   if (d.act==='invCust') return openSheet('invoiceForm',{key:S.sheet.args.key});
   if (d.act==='invEdit') return openSheet('invoiceForm',{id:S.sheet.args.id});
@@ -2000,7 +2028,7 @@ function onClick(e){
   if (d.act==='myDetails') return openSheet('mine');
   if (d.inv) return openSheet('invoice',{id:d.inv});
   if (d.act==='newQuote') return openSheet('quoteForm');
-  if (d.act==='saidNo') { const q = copy(S.quotes.get(S.sheet.args.id)); q.no = today(); write('quotes', q.id, q); closeSheet(); return toast('Kept under "Said no".'); }
+  if (d.act==='saidNo') { const q = copy(S.quotes.get(S.sheet.args.id)); q.no = today(); write('quotes', q.id, q); goBack(); return toast('Kept under "Said no".'); }
   if (d.act==='givePrice') return openSheet('quoteForm',{id:S.sheet.args.id, give:true});
   if (d.act==='accept') return openSheet('book',{quote:S.sheet.args.id});
   if (d.act==='quoteEdit') return openSheet('quoteForm',{id:S.sheet.args.id});
@@ -2008,7 +2036,7 @@ function onClick(e){
   if (d.act==='buyFor') return openSheet('buy',{key:d.key});
   if (d.act==='buyEdit') return openSheet('buy',{id:S.sheet.args.id});
   if (d.act==='bought') { const x = S.tobuy.get(S.sheet.args.id); if (!x) return; return openSheet(x.customer?'mats':'out', {buy:x.id}); }
-  if (d.act==='tickOff') { write('tobuy', S.sheet.args.id, null); closeSheet(); return toast('Ticked off.'); }
+  if (d.act==='tickOff') { write('tobuy', S.sheet.args.id, null); goBack(); return toast('Ticked off.'); }
   const id = S.sheet?.args.id;
   if (d.sub==='edit') return openSheet('jobForm',{id});
   if (d.sub==='finish') { const j = copy(S.jobs.get(id)); j.done = !j.done; j.doneDate = j.done ? today() : ''; write('jobs', id, j); if (spread(j)) toast(`Finished. ${gbp(calc(j).earned)} is shared over the days you worked.`); return; }
@@ -2023,11 +2051,11 @@ function onClick(e){
       write('jobs', id, j); openSheet('job',{id}); return toast('Deleted.');
     }
     if (d.del==='job') { const j = copy(S.jobs.get(id)); [...new Set((j.costs||[]).filter(x => x.back).map(x => x.back.id))].forEach(b => putBack(j, b)); refund(j, j.payments||[]); }
-    const coll = d.del==='job' ? 'jobs' : d.del; closeSheet(); write(coll, id, null); return toast('Deleted.');
+    const coll = d.del==='job' ? 'jobs' : d.del; S.stack = S.stack.filter(x => x.args.id!==id && x.args.key!==id); goBack(); write(coll, id, null); return toast('Deleted.');
   }
 }
 document.addEventListener('submit', e => { e.preventDefault(); if (!isReady()) return toast('Still loading your records.'); tracked(() => submit(e.target)); });
-document.addEventListener('keydown', e => { if (e.key==='Escape' && S.sheet) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key==='Escape' && S.sheet) goBack(); });
 document.addEventListener('input', e => {
   if (e.target.id!=='q') return;
   S.q = e.target.value;
@@ -2052,7 +2080,7 @@ const PLACE = ['tab','filter','week','picked','bview','span','step','from','to',
 const sheetFields = () => [...document.querySelectorAll('#sheet input,#sheet select,#sheet textarea')].filter(e => e.type!=='file').map(e => ({id:e.id, name:e.name, type:e.type, value:e.value, checked:e.checked}));
 let restore = null;
 /* until the records are in and it has been put back, the place to keep is still the old one */
-const place = () => restore || {...Object.fromEntries(PLACE.map(k => [k, S[k]])), y:scrollY, sheet:S.sheet, sheetY:$('#sheet').scrollTop, details:!!$('#details') && !$('#details').hidden, values:sheetFields()};
+const place = () => restore || {...Object.fromEntries(PLACE.map(k => [k, S[k]])), y:scrollY, sheet:S.sheet, stack:S.stack, sheetY:$('#sheet').scrollTop, details:!!$('#details') && !$('#details').hidden, values:sheetFields()};
 window.claude?.hot?.snapshot?.(place);
 function boot(prev){
   if (prev?.tab) {
@@ -2073,7 +2101,8 @@ function refill(values){
 function doRestore(){
   if (!restore || !isReady()) return; const r = restore; restore = null;
   if (r.sheet) try {
-    openSheet(r.sheet.name, r.sheet.args);
+    S.stack = r.stack || [];
+    show(r.sheet.name, r.sheet.args);
     refill(r.values || []); refill(r.values || []);   /* twice: some boxes only appear once others are filled */
     if (r.details && $('#details')) { $('#details').hidden = false; const b = $('#sheet [data-act=details]'); if (b) b.hidden = true; }
     $('#sheet').scrollTop = r.sheetY || 0;
