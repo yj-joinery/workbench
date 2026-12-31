@@ -1,5 +1,5 @@
 /* The app was written against a small database interface. This gives it the same one on top of Firestore. */
-import { collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch } from 'firebase/firestore';
+import { collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch, getDocsFromCache } from 'firebase/firestore';
 
 const clean = d => JSON.parse(JSON.stringify(d));
 
@@ -9,18 +9,24 @@ export function makeDb(fs, { colls, trusted, onSynced, onWriteError, onReadError
     collection: name => ({
       onSnapshot(next) {
         let last = null;
+        const show = snap => {
+          const rows = snap.docs.map(d => [d.id, clean(d.data())]);
+          latest.set(name, rows);
+          const key = JSON.stringify(rows);
+          if (key === last) return;
+          last = key;
+          next({ docs: rows.map(([id, v]) => ({ id, data: () => clean(v) })), metadata: { fromCache: false } });
+        };
+        /* On a device that has been fully up to date before, show its own copy straight away. Left to itself
+           Firestore can hold back an empty list for 10 seconds while it tries to reach the server. */
+        if (trusted()) getDocsFromCache(collection(fs, name)).then(snap => { if (last === null) show(snap); }).catch(() => {});
         return onSnapshot(collection(fs, name), { includeMetadataChanges: true }, snap => {
           const cached = snap.metadata.fromCache;
           /* a saved copy on this device only counts once the device has been fully up to date before */
           const ready = !cached || trusted();
           if (!ready) return;   /* until then the app says it is loading, and nothing can be saved over unseen records */
-          const rows = snap.docs.map(d => [d.id, clean(d.data())]);
-          latest.set(name, rows);
+          show(snap);
           if (!cached && !confirmed.has(name)) { confirmed.add(name); if (confirmed.size === colls.length) onSynced(); }
-          const key = JSON.stringify(rows);
-          if (key === last) return;
-          last = key;
-          next({ docs: rows.map(([id, v]) => ({ id, data: () => clean(v) })), metadata: { fromCache: false } });
         }, err => onReadError(err, name));
       }
     }),

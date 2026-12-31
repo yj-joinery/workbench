@@ -10,6 +10,16 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const config = window.FIREBASE_CONFIG;
 
+/* Before saying who is signed in, Firebase checks with Google and will wait 30 seconds for an answer.
+   The records are already on this device, so while the app is opening that check gets 2 seconds,
+   and after that the saved sign-in is used. */
+let opening = true;
+const realFetch = window.fetch.bind(window);
+window.fetch = (input, init) => {
+  if (!opening || !/^https:\/\/(identitytoolkit|securetoken)\.googleapis\.com\//.test(String(input?.url || input))) return realFetch(input, init);
+  return realFetch(input, { ...init, signal: AbortSignal.timeout(2000) });
+};
+
 let resolveDb, user = null, fs = null, auth = null, db = null, toastTimer;
 const dbReady = new Promise(r => resolveDb = r);
 
@@ -154,6 +164,20 @@ function backButton() {
   });
 }
 
+/* The app opens from the copy kept on the device. A newer version is fetched behind it: taken up straight away
+   if nothing has been touched yet, otherwise mentioned. */
+function keepUpToDate() {
+  if (!('serviceWorker' in navigator) || !location.protocol.startsWith('http')) return;
+  const sw = navigator.serviceWorker, hadOne = !!sw.controller;
+  let touched = false;
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { touched = true; }, { capture: true, once: true });
+  sw.addEventListener('controllerchange', () => {
+    if (!hadOne) return;
+    if (!touched) location.reload(); else say('A newer version is ready. Close the app and open it again.');
+  });
+  sw.register('sw.js').then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {});
+}
+
 /* ---------- start ---------- */
 const trustKey = () => `jobbook-synced:${config.projectId}:${user?.uid}`;
 const trusted = () => { try { return localStorage.getItem(trustKey()) === '1'; } catch { return false; } };
@@ -165,13 +189,14 @@ document.addEventListener('DOMContentLoaded', () => {
   backButton();
   for (const f of ['400 20px Barlow', '500 20px Barlow', '600 20px Barlow', '600 20px "Barlow Semi Condensed"', '700 20px "Barlow Semi Condensed"', '500 20px "Frank Ruhl Libre"', '700 20px "Frank Ruhl Libre"'])
     document.fonts?.load(f, 'A£א').catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  keepUpToDate();
   if (navigator.onLine) mail?.ready().catch(() => {});
   if (!config?.apiKey || !config?.projectId) return gate('<p>This copy isn\'t connected to a database yet.</p>');
 
   const app = initializeApp(config);
   auth = getAuth(app);
   onAuthStateChanged(auth, u => {
+    opening = false;
     if (!u) { if (!user) signInScreen(); return; }
     if (user) return;
     user = u; ungate();
