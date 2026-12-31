@@ -156,18 +156,22 @@ document.addEventListener('click', e => {
 function backButton() {
   const overlay = $('#overlay');
   let have = 0, moving = false;   // history entries added for the screens that are open
-  const want = () => overlay.hidden ? 0 : Number(overlay.dataset.depth || 1);
+  // a page opened inside a tab counts as one step, and each screen over it as one more
+  const want = () => Number(document.body.dataset.page || 0) + (overlay.hidden ? 0 : Number(overlay.dataset.depth || 1));
   function sync() {
     if (moving) return;
     const n = want();
     while (have < n) history.pushState({ sheet: ++have }, '');
     if (have > n) { const by = n - have; have = n; moving = true; history.go(by); }
   }
-  new MutationObserver(sync).observe(overlay, { attributes: true, attributeFilter: ['hidden', 'data-depth'] });
+  const watch = new MutationObserver(sync);
+  watch.observe(overlay, { attributes: true, attributeFilter: ['hidden', 'data-depth'] });
+  watch.observe(document.body, { attributes: true, attributeFilter: ['data-page'] });
   addEventListener('popstate', () => {
     if (moving) { moving = false; return sync(); }
     if (!have) return;
     have--;
+    if (overlay.hidden) return void $('#view [data-act=pageBack]')?.click();
     const close = $('#sheet [data-act=close]');
     if (close) close.click(); else overlay.hidden = true;
   });
