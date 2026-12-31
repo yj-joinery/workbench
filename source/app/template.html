@@ -1065,14 +1065,14 @@ function emailInvoice(id, to, text, fail, button){
   }).finally(() => emailing.delete(id));
 }
 function sendRow(v){
-  const wa = S.dl && waPhone(v), mail = S.dl && emailOf(v), gmail = mail && S.mail;
-  if (!wa && !mail) return '';
+  if (!S.dl) return '';
+  const known = waPhone(v), gmail = S.mail;
   return '<div class="actions" style="margin-top:10px">'
-    + (wa ? `<a class="btn primary" data-send="${esc(v.id)}" href="${esc(waLink(v))}" target="_blank" rel="noopener">Send on WhatsApp</a>` : '')
-    + (gmail ? `<button class="btn${wa?'':' primary'}" data-act="invMail">Send by email</button>`
-       : mail ? `<a class="btn${wa?'':' primary'}" data-send="${esc(v.id)}" href="${esc(mailLink(v))}">Send by email</a>` : '')
-    + '</div><p class="small muted" style="margin:-6px 0 12px">' + (!gmail ? 'Opens a message to them and saves the PDF. Attach the PDF there with the paperclip.'
-       : wa ? 'WhatsApp opens their chat and saves the PDF to attach. Email goes from your Gmail with the PDF attached.' : 'Goes from your Gmail with the PDF attached.') + '</p>';
+    + `<a class="btn primary" data-send="${esc(v.id)}" href="${esc(waLink(v))}" target="_blank" rel="noopener">Send on WhatsApp</a>`
+    + (gmail ? '<button class="btn" data-act="invMail">Send by email</button>'
+       : `<a class="btn" data-send="${esc(v.id)}" href="${esc(mailLink(v))}">Send by email</a>`)
+    + '</div><p class="small muted" style="margin:-6px 0 12px">' + (!gmail ? 'Opens a message and saves the PDF. Attach the PDF there with the paperclip.'
+       : (known ? 'WhatsApp opens their chat' : 'WhatsApp asks who to send it to') + ' and saves the PDF to attach. Email goes from your Gmail with the PDF attached.') + '</p>';
 }
 /* an address, with a way to drive there */
 const addressRow = address => address ? `${esc(address)}<br><a class="go" href="https://waze.com/ul?q=${encodeURIComponent(String(address).replace(/\s*\n\s*/g,', '))}&navigate=yes" target="_blank" rel="noopener">Directions in Waze</a>` : '';
