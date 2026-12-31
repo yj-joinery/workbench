@@ -1043,20 +1043,12 @@ const waNumber = phone => {
 };
 const waPhone = v => waNumber(v.phone) || waNumber(S.customers.get(keyOf(v))?.phone);
 function waLink(v){
-  const due = invDue(v);
-  return 'https://wa.me/'+waPhone(v)+'?text='+encodeURIComponent(`Hi, here is invoice ${invNum(v.no)}. ${due>0 ? gbp(due)+' to pay.' : 'Paid in full.'} Thank you.`);
+  return 'https://wa.me/'+waPhone(v)+'?text='+encodeURIComponent('Invoice '+invNum(v.no));
 }
 const emailOf = v => [v.email, S.customers.get(keyOf(v))?.email].map(x => String(x||'').trim()).find(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)) || '';
 function mailLink(v){
-  const due = invDue(v), body = `Hi,\n\nHere is invoice ${invNum(v.no)}. ${due>0 ? gbp(due)+' to pay.' : 'Paid in full.'}\n\nThank you,\n${v.from?.name||''}`;
-  return 'mailto:'+encodeURIComponent(emailOf(v)).replace(/%40/g,'@')+'?subject='+encodeURIComponent('Invoice '+invNum(v.no))+'&body='+encodeURIComponent(body.replace(/\n/g,'\r\n'));
+  return 'mailto:'+encodeURIComponent(emailOf(v)).replace(/%40/g,'@')+'?subject='+encodeURIComponent('Invoice '+invNum(v.no));
 }
-const emailText = v => { const due = invDue(v); return `Hi,
-
-Here is invoice ${invNum(v.no)}. ${due>0 ? gbp(due)+' to pay.' : 'Paid in full.'}
-
-Thank you,
-${v.from?.name||''}`; };
 const mailProblem = e => ({
   offline:'No signal, so nothing was sent.', loading:'Google sign-in was still loading. Press Send again.', unreachable:"Couldn't reach Google. Check your signal.",
   closed:"Google's window was closed, so nothing was sent.", blocked:"Google's window couldn't open. Press Send again.", denied:"Sending wasn't allowed. Press Send again and allow it.",
@@ -1390,7 +1382,7 @@ const SHEETS = {
   invMail({id}){
     const v = S.invoices.get(id); if (!v) return head('Invoice removed');
     return form('Email invoice '+invNum(v.no), field('mto','To',emailOf(v),'inputmode="email" autocomplete="off"')
-      + `<label class="f" for="mtext">Message<textarea id="mtext" name="mtext" rows="7" dir="auto">${esc(emailText(v))}</textarea></label>`
+      + `<label class="f" for="mtext">Message (optional)<textarea id="mtext" name="mtext" rows="3" dir="auto"></textarea></label>`
       + `<p class="small muted" style="margin:8px 0 0">Invoice ${invNum(v.no)}.pdf goes with it, from your Gmail.${v.emailed?` You already emailed this one on ${longDate(v.emailed.date)}.`:''}</p>`, 'Send');
   },
   invoice({id}){
