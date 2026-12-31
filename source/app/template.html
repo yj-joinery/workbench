@@ -652,6 +652,7 @@ function since(d){ return String(d||'') >= cfg().startDate; }
 const jobDate = j => j.kind==='big' && j.done ? j.doneDate : j.date;
 /* every purchase for a job or a customer, newest first */
 const boughtAll = () => list(S.jobs).flatMap(j => (j.costs||[]).filter(x => since(x.date) || !gone(j)).map(x => ({j,x}))).sort((a,b) => b.x.date.localeCompare(a.x.date) || String(b.x.id).localeCompare(String(a.x.id)));
+const stockAll = () => list(S.money).filter(m => m.type==='out' && m.category==='Tools and stock' && since(m.date)).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 function gone(j){ const c = calc(j); return !since(jobDate(j)) && c.priced && c.owed===0 && (j.kind!=='big' || j.done); }
 const inList = j => since(jobDate(j)) || (j.kind==='big' && !j.done);
 const weeksTo = d => Math.round((at(saturday(d)) - at(saturday(today()))) / (7*864e5));
@@ -748,8 +749,9 @@ function moneyView(){
   const outs = all.filter(m => m.type==='out'), total = sum(outs,m=>m.amount), by = h => sum(outs.filter(m => m.how===h), m => m.amount);
   const cats = [...new Set(outs.map(m=>m.category))].map(c => [c, sum(outs.filter(m=>m.category===c),m=>m.amount)]).sort((a,b)=>b[1]-a[1]);
   let h = `<div class="actions"><button class="btn primary" data-act="out">Money out</button><button class="btn" data-act="in">Other money in</button></div>
-  <div class="actions"><button class="btn" data-act="mats">Materials for customers</button><button class="btn" data-act="matList">All materials bought</button></div>
+  <div class="actions"><button class="btn" data-act="mats">Materials for customers</button></div>
   <div class="actions"><button class="btn" data-act="move">Move money between cash and bank</button></div>
+  <h3 style="margin:16px 0 0">Material lists</h3><div class="actions"><button class="btn" data-act="matList">For customers</button><button class="btn" data-act="stockList">Overheads</button></div>
   <section class="card"><h2><span>Spent</span><span>${gbp(total)}</span></h2>
   <div class="kv" style="margin-top:8px"><span>Cash</span><b>${gbp(by('cash'))}</b></div><div class="kv"><span>Bank</span><b>${gbp(by('bank'))}</b></div>
   ${cats.map(([c,v]) => `<div style="margin-top:10px"><div style="display:flex;justify-content:space-between"><span>${esc(c)}</span><b>${gbp(v)}</b></div><div class="bar"><i style="width:${total?Math.round(v/total*100):0}%"></i></div></div>`).join('')}
@@ -931,7 +933,8 @@ function report(a){
     return {file:'day-'+d, title:dayName(d)+' '+dShort(d), sub:week.title, sections};
   }
   if (a.kind==='bookings') return {file:'bookings-'+today(), title:'Bookings', sub:stamp, sections:bookingSections().filter(s => s.rows.length)};
-  if (a.kind==='materials') return {file:'materials-'+today(), title:'Materials bought', sub:stamp, sections:[{title:'Materials', cols:[['Date',1],['Customer',1.5],['Item',2],['Bought from',1.5],['Paid with',1],['Cost',1,'r']], rows:boughtAll().map(({j,x}) => [dShort(x.date), labelOf(j), x.what||'', x.supplier||'', x.how ? howName(x.how) : '', P(x.amount)])}]};
+  if (a.kind==='materials') return {file:'materials-'+today(), title:'Customer materials', sub:stamp, sections:[{title:'Materials', cols:[['Date',1],['Customer',1.5],['Item',2],['Bought from',1.5],['Paid with',1],['Cost',1,'r']], rows:boughtAll().map(({j,x}) => [dShort(x.date), labelOf(j), x.what||'', x.supplier||'', x.how ? howName(x.how) : '', P(x.amount)])}]};
+  if (a.kind==='stock') return {file:'overheads-'+today(), title:'Material overheads', sub:stamp, sections:[{title:'Material overheads', cols:[['Date',1],['Item',4],['Paid with',1],['Cost',1,'r']], rows:stockAll().map(m => [dShort(m.date), m.note||'Tools and stock', m.how ? howName(m.how) : '', P(m.amount)])}]};
   if (a.kind==='money') return {file:'spending-'+today(), title:'Spending', sub:stamp, sections:moneySections()};
   const totalSections = r => totals(r).map(s => s.split ? {title:s.title, cols:[['',2.2],['Cash',1,'r'],['Bank',1,'r'],['Total',1,'r']], rows:s.rows.map(([n,v,b]) => { const row = [n, ...v.map(x => x==null?'':P(x))]; return b ? bold(row) : row; })} : pairs(s.title, s.rows));
   if (a.kind==='totals') { const r = range(); return {file:'totals-'+r.file, title:'Totals: '+r.title, sub:r.sub, sections:totalSections(r)}; }
@@ -1198,7 +1201,7 @@ function render(){
   if (S.failed) { $('#view').innerHTML = `<p>${esc(S.failed)}</p>`; return; }
   if (!COLLS.every(c => c in S.ready)) return;
   $('#view').innerHTML = ({home, bookings:bookingsView, jobs, money:moneyView, totals:totalsView})[S.tab]();
-  if (S.sheet && ['materials','job','day','cust','unmarked','booking','quote','buyItem','invoice'].includes(S.sheet.name)) drawSheet();
+  if (S.sheet && ['stock','materials','job','day','cust','unmarked','booking','quote','buyItem','invoice'].includes(S.sheet.name)) drawSheet();
 }
 
 /* ---------- sheets ---------- */
@@ -1287,13 +1290,22 @@ const SHEETS = {
       + '<div class="actions"><button class="btn" data-act="tickOff">Tick off, no cost</button><button class="btn" data-act="buyEdit">Change</button></div>';
   },
   materials(){
-    const rows = boughtAll(); let h = head('Materials bought');
+    const rows = boughtAll(); let h = head('Customer materials');
     if (!rows.length) return h + '<p class="muted">Nothing bought yet.</p>';
     for (const ym of [...new Set(rows.map(r => r.x.date.slice(0,7)))]) {
       const month = rows.filter(r => r.x.date.startsWith(ym));
       h += `<section class="card"><h2><span>${mName(ym)}</span><span>${gbp(sum(month, r => r.x.amount))}</span></h2>${month.map(({j,x}) => `<button class="item" data-job="${esc(j.id)}"><span class="l"><b dir="auto">${esc(x.what||'Materials')}</b><small dir="auto">${esc([labelOf(j), x.supplier, dShort(x.date), x.how ? howName(x.how) : ''].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(x.amount)}</b></span></button>`).join('')}</section>`;
     }
     return h + (S.dl ? '<div class="actions"><button class="btn" data-dl="materials">Download this list</button></div>' : '');
+  },
+  stock(){
+    const rows = stockAll(); let h = head('Material overheads') + '<div class="actions" style="margin-top:0"><button class="btn primary" data-act="addStock">Add to overheads</button></div>';
+    if (!rows.length) return h + '<p class="muted">Nothing yet. Money out marked Tools and stock shows here.</p>';
+    for (const ym of [...new Set(rows.map(m => m.date.slice(0,7)))]) {
+      const month = rows.filter(m => m.date.startsWith(ym));
+      h += `<section class="card"><h2><span>${mName(ym)}</span><span>${gbp(sum(month, m => m.amount))}</span></h2>${month.map(m => `<button class="item" data-money="${esc(m.id)}"><span class="l"><b dir="auto">${esc(m.note||'Tools and stock')}</b><small>${esc([dShort(m.date), m.how ? howName(m.how) : ''].filter(Boolean).join(' · '))}</small></span><span class="r"><b>${gbp(m.amount)}</b></span></button>`).join('')}</section>`;
+    }
+    return h + (S.dl ? '<div class="actions"><button class="btn" data-dl="stock">Download this list</button></div>' : '');
   },
   mats({n=1,buy,key}){
     const want = buy ? S.tobuy.get(buy) : personRec(key && people().get(key));
@@ -1505,16 +1517,16 @@ const SHEETS = {
     return form('Materials for '+esc(labelOf(j)), b, 'Save materials');
   },
   section(){ return form('Add a part', field('pname','Name','','autocomplete="off" dir="auto"') + money$('budget','Budget (£)'), 'Save part'); },
-  out({id,buy}){
+  out({id,buy,cat}){
     const want = buy ? S.tobuy.get(buy) : null;
-    const m = id ? S.money.get(id) : {category:want?'Tools and stock':'Petrol',date:today(),note:want?.what||'',amount:NaN,miles:'',type:'out'};
+    const m = id ? S.money.get(id) : {category:cat || (want?'Tools and stock':'Petrol'),date:today(),note:want?.what||'',amount:NaN,miles:'',type:'out'};
     if (m.type==='in') return SHEETS.in({id});
     const cats = CATS.includes(m.category) ? CATS : [...CATS, m.category];
     return form(id?'Edit money out':'Money out', `<label class="f" for="category">What for?<select id="category" name="category">${cats.map(c=>`<option ${c===m.category?'selected':''}>${esc(c)}</option>`).join('')}</select></label>`
       + money$('amt','Amount (£)', Number.isFinite(m.amount)?plain(m.amount):'')
       + howField('how', m.how, 'Paid with')
       + `<div id="milesbox">${field('miles','Work miles since last fill-up (leave empty if only local)',m.miles||'','inputmode="decimal" autocomplete="off"')}<p class="small muted" id="share" style="margin:6px 0 0"></p></div>`
-      + field('date','Date',m.date,'type="date"') + field('note','Note (optional)',m.note||'','autocomplete="off" dir="auto"'), 'Save', id?'money':'');
+      + field('date','Date',m.date,'type="date"') + field('note', m.category==='Tools and stock' ? 'What was it?' : 'Note (optional)', m.note||'', 'autocomplete="off" dir="auto"'), 'Save', id?'money':'');
   },
   in({id}){
     const m = id ? S.money.get(id) : {date:today(),note:'',amount:NaN};
@@ -1559,7 +1571,7 @@ const SHEETS = {
 
 function drawSheet(){ $('#sheet').innerHTML = SHEETS[S.sheet.name](S.sheet.args); afterDraw(); }
 // screens you can come back to; a filled-in form is not one of them
-const HUBS = ['materials','job','day','cust','booking','quote','buyItem','invoice','unmarked','settings','count'];
+const HUBS = ['stock','materials','job','day','cust','booking','quote','buyItem','invoice','unmarked','settings','count'];
 const sameScreen = (a,b) => a.name===b.name && ['id','key','date'].every(k => a.args[k]===b.args[k]);
 function stillThere({name,args}){
   const coll = {job:'jobs', booking:'bookings', quote:'quotes', buyItem:'tobuy', invoice:'invoices'}[name];
@@ -2011,6 +2023,8 @@ function onClick(e){
   }
   if (d.act==='mats') return openSheet('mats');
   if (d.act==='matList') return openSheet('materials');
+  if (d.act==='stockList') return openSheet('stock');
+  if (d.act==='addStock') return openSheet('out',{cat:'Tools and stock'});
   if (d.act==='addbuy') { const i = S.sheet.args.n || 1; S.sheet.args.n = i+1; $('#buys').insertAdjacentHTML('beforeend', buyRow(i)); wireCombo($('#cu'+i)); return $('#cu'+i).focus(); }
   if (d.act==='time') return openSheet('time');
   if (d.act==='timeOn') return openSheet('time',{date:S.sheet.args.date});
