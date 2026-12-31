@@ -39,6 +39,9 @@ a{color:var(--action)}
 .btn{flex:1;min-height:46px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-weight:600;padding:8px 10px}
 .btn.primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
 .btn.danger{color:var(--bad)}
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;color:inherit}
+a.btn.primary{color:var(--on-action)}
+a.go{display:inline-block;padding:6px 0 2px;color:var(--action);font-weight:600}
 .paper{overflow:auto;border:1px solid var(--line);border-radius:8px;background:#fff;margin-bottom:12px}
 .preview{display:block;width:100%;padding:0;border:0;background:#fff}.preview img{display:block;width:100%}.preview img+img{border-top:6px solid #dfe5e2}.preview.big{width:230%}
 .item{display:flex;width:100%;justify-content:space-between;gap:12px;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:11px 0;min-height:52px}
@@ -658,9 +661,10 @@ function sortedPeople(){
 }
 function peopleView(){
   const all = sortedPeople(), by = S.csort;
-  if (!all.length) return '<p class="muted">Customers appear here when you add their first job.</p>';
+  const add = '<div class="actions"><button class="btn" data-act="newCust">New customer</button></div>';
+  if (!all.length) return add+'<p class="muted">No customers yet.</p>';
   const q = nameKey(S.q);
-  return `<input class="search" id="q" type="search" placeholder="Search name, address or phone" aria-label="Search customers" value="${esc(S.q)}" dir="auto"><label class="f" for="csort" style="margin:0 0 12px">Sort by<select id="csort">${CSORTS.map(([k,n]) => `<option value="${k}" ${k===by?'selected':''}>${n}</option>`).join('')}</select></label><section class="card">${all.map(p => {
+  return add+`<input class="search" id="q" type="search" placeholder="Search name, address or phone" aria-label="Search customers" value="${esc(S.q)}" dir="auto"><label class="f" for="csort" style="margin:0 0 12px">Sort by<select id="csort">${CSORTS.map(([k,n]) => `<option value="${k}" ${k===by?'selected':''}>${n}</option>`).join('')}</select></label><section class="card">${all.map(p => {
     const find = nameKey([label(p), p.address, p.phone].filter(Boolean).join(' ')), due = dueOf(p.key), dep = held(p.key), n = jobsOf(p.key).filter(j => !gone(j)).length;
     /* say what the list is sorted on, where the row would not otherwise show it */
     const last = by==='latest' ? lastJob(p.key) : '';
@@ -1023,6 +1027,34 @@ function drawInvoice(v){
   if (pages.length>1) pages.forEach((cv,i) => { g = cv.getContext('2d'); g.textBaseline = 'top'; font(20); text('Invoice '+invNum(v.no)+' · page '+(i+1)+' of '+pages.length, W-M, H_-48, 'right', '#53625c'); });
   return pages;
 }
+/* a saved number as WhatsApp wants it: country code, digits only; UK landlines are left out */
+const waNumber = phone => {
+  let d = String(phone||'').replace(/\(0\)/g,'').replace(/[^\d+]/g,'');
+  if (d.startsWith('+')) d = d.slice(1); else if (d.startsWith('00')) d = d.slice(2);
+  else if (d.startsWith('0')) d = '44'+d.slice(1); else if (/^7\d{9}$/.test(d)) d = '44'+d;
+  d = d.replace(/\D/g,'').replace(/^440/,'44');
+  return d.length>=10 && d.length<=15 && !/^44[123]/.test(d) ? d : '';
+};
+const waPhone = v => waNumber(v.phone) || waNumber(S.customers.get(keyOf(v))?.phone);
+function waLink(v){
+  const due = invDue(v);
+  return 'https://wa.me/'+waPhone(v)+'?text='+encodeURIComponent(`Hi, here is invoice ${invNum(v.no)}. ${due>0 ? gbp(due)+' to pay.' : 'Paid in full.'} Thank you.`);
+}
+const emailOf = v => [v.email, S.customers.get(keyOf(v))?.email].map(x => String(x||'').trim()).find(x => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)) || '';
+function mailLink(v){
+  const due = invDue(v), body = `Hi,\n\nHere is invoice ${invNum(v.no)}. ${due>0 ? gbp(due)+' to pay.' : 'Paid in full.'}\n\nThank you,\n${v.from?.name||''}`;
+  return 'mailto:'+encodeURIComponent(emailOf(v)).replace(/%40/g,'@')+'?subject='+encodeURIComponent('Invoice '+invNum(v.no))+'&body='+encodeURIComponent(body.replace(/\n/g,'\r\n'));
+}
+function sendRow(v){
+  const wa = S.dl && waPhone(v), mail = S.dl && emailOf(v);
+  if (!wa && !mail) return '';
+  return '<div class="actions" style="margin-top:10px">'
+    + (wa ? `<a class="btn primary" data-send="${esc(v.id)}" href="${esc(waLink(v))}" target="_blank" rel="noopener">Send on WhatsApp</a>` : '')
+    + (mail ? `<a class="btn${wa?'':' primary'}" data-send="${esc(v.id)}" href="${esc(mailLink(v))}">Send by email</a>` : '')
+    + '</div><p class="small muted" style="margin:-6px 0 12px">Opens a message to them and saves the PDF. Attach the PDF there with the paperclip.</p>';
+}
+/* an address, with a way to drive there */
+const addressRow = address => address ? `${esc(address)}<br><a class="go" href="https://waze.com/ul?q=${encodeURIComponent(String(address).replace(/\s*\n\s*/g,', '))}&navigate=yes" target="_blank" rel="noopener">Directions in Waze</a>` : '';
 function savePdf(v){
   const failed = err => { if (err?.code!=='declined') toast(err?.code==='host_unavailable' ? "This app can't save files. Open it in a web browser to download." : "Couldn't download here. Try opening this in a web browser."); };
   try { S.dl.save({filename:'Invoice '+invNum(v.no)+'.pdf', data:pdfPages(drawInvoice(v))}).catch(failed); } catch (e) { console.error(e); failed(e); }
@@ -1163,7 +1195,7 @@ const SHEETS = {
     h += `<div class="actions"${other?' style="margin-top:10px"':''}><button class="btn" data-act="bookEdit">Change or move</button>${other?'':`<button class="btn" data-cust="${esc(k)}">Customer details</button>`}</div>`;
     if (b.note) h += `<section class="card"><h2>Note</h2><p class="note" dir="auto">${esc(b.note)}</p></section>`;
     if (!other) {
-      const rows = contact('Phone', p?.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g,''))}">${esc(p.phone)}</a>` : '') + contact('Address', esc(p?.address||'')) + contact('Price agreed', Number.isFinite(b.price)?gbp(b.price):'') + contact('Deposit held', held(k)?gbp(held(k)):'') + contact('Owes you', dueOf(k)?gbp(dueOf(k)):'');
+      const rows = contact('Phone', p?.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g,''))}">${esc(p.phone)}</a>` : '') + contact('Address', addressRow(p?.address)) + contact('Price agreed', Number.isFinite(b.price)?gbp(b.price):'') + contact('Deposit held', held(k)?gbp(held(k)):'') + contact('Owes you', dueOf(k)?gbp(dueOf(k)):'');
       if (rows) h += `<section class="card">${rows}</section>`;
       h += `<section class="card"><h2>To buy for them</h2>${list(S.tobuy).filter(x => x.customer && keyOf(x)===k).map(buyLine).join('')}<button class="link" data-act="buyFor" data-key="${esc(k)}">Add something to buy</button></section>`;
       h += `<div class="actions"><button class="btn" data-paid="${esc(k)}">Got paid or deposit</button></div>`;
@@ -1197,7 +1229,7 @@ const SHEETS = {
       + `<div class="actions" style="margin-top:10px"><button class="btn${toPrice(q)?'':' primary'}" data-act="accept">${q.no?'They said yes after all: book it':'They said yes: book it'}</button></div>`
       + `<div class="actions"><button class="btn" data-act="quoteEdit">Change</button><button class="btn" data-cust="${esc(k)}">Customer details</button></div>`
       + (q.note ? `<section class="card"><h2>Note</h2><p class="note" dir="auto">${esc(q.note)}</p></section>` : '')
-      + (p?.phone ? `<section class="card">${contact('Phone', `<a href="tel:${esc(p.phone.replace(/[^\d+]/g,''))}">${esc(p.phone)}</a>`)}</section>` : '')
+      + (p?.phone||p?.address ? `<section class="card">${contact('Phone', p.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g,''))}">${esc(p.phone)}</a>` : '')}${contact('Address', addressRow(p.address))}</section>` : '')
       + `<div class="actions">${q.no?'':'<button class="btn" data-act="saidNo">They said no</button>'}<button class="btn danger" data-del="quotes">Delete</button></div>`;
   },
   quoteForm({id,give}){
@@ -1284,7 +1316,7 @@ const SHEETS = {
     const p = people().get(key); if (!p) return head('Customer');
     const mine = jobsOf(key).sort((a,b) => byWhen(b,a)), deps = depsOf(key), times = list(S.time).filter(x => since(x.date) && x.customer && keyOf(x)===key).sort((a,b) => b.date.localeCompare(a.date));
     const kv = (n,v,b) => `<div class="kv${b?' sum':''}"><span>${n}</span><b>${v}</b></div>`;
-    const details = contact('Phone', p.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g,''))}">${esc(p.phone)}</a>` : '') + contact('Address', esc(p.address||'')) + contact('Email', esc(p.email||''));
+    const details = contact('Phone', p.phone ? `<a href="tel:${esc(p.phone.replace(/[^\d+]/g,''))}">${esc(p.phone)}</a>` : '') + contact('Address', addressRow(p.address)) + contact('Email', esc(p.email||''));
     return head(esc(label(p))) + `<section class="card">${details}${p.note?`<p class="note" dir="auto" style="padding-top:6px">${esc(p.note)}</p>`:''}${!details&&!p.note?'<p class="muted" style="margin:0">No details saved.</p>':''}<button class="link" data-act="editCust">${details||p.note?'Edit details':'Add details'}</button></section>`
       + `<div class="actions"><button class="btn primary" data-act="jobFor">New job</button><button class="btn" data-act="bookFor">Book</button><button class="btn" data-paid="${esc(key)}">Got paid</button></div>`
       + `<section class="card">${kv('Owes you',gbp(dueOf(key)))}${toCome(key)?kv('Still to come on jobs',gbp(toCome(key))):''}${kv('Deposit held',gbp(held(key)))}${kv('Paid to you',gbp(sum(mine.flatMap(j => j.payments||[]).filter(p => since(p.date)), p => p.amount)+held(key)))}${kv('You have earned',gbp(sum(mine.filter(j => since(calc(j).on)), j => calc(j).earned)))}</section>`
@@ -1324,8 +1356,9 @@ const SHEETS = {
     const v = S.invoices.get(id); if (!v) return head('Invoice removed');
     const total = invTotal(v), paid = invPaid(v), kv = (n,x) => `<div class="kv"><span>${n}</span><b>${x}</b></div>`;
     return head('Invoice '+invNum(v.no)) + `<p class="muted" style="margin:0" dir="auto">${esc(v.to)} · ${longDate(v.date)}</p>`
-      + (S.share ? '<div class="actions" style="margin-top:10px"><button class="btn primary" data-act="invShare">Send to customer</button></div>' : '')
-      + (S.dl ? `<div class="actions" style="margin-top:10px"><button class="btn${S.share?'':' primary'}" data-act="invPdf">${S.share?'Download PDF':'Download PDF to send'}</button></div>` : '') + invPreview(v)
+      + sendRow(v)
+      + (S.share ? `<div class="actions" style="margin-top:10px"><button class="btn${sendRow(v)?'':' primary'}" data-act="invShare">${sendRow(v)?'Send another way':'Send to customer'}</button></div>` : '')
+      + (S.dl ? `<div class="actions" style="margin-top:10px"><button class="btn${S.share||sendRow(v)?'':' primary'}" data-act="invPdf">${S.share?'Download PDF':'Download PDF to send'}</button></div>` : '') + invPreview(v)
       + `<section class="card">${kv('Total',gbp(total))}${paid?kv('Already paid',gbp(paid)):''}${kv(total>paid?'Left to pay':'Paid in full', total>paid?gbp(total-paid):'✓')}</section>`
       + `<div class="actions"><button class="btn" data-act="invEdit">Change</button><button class="btn" data-cust="${esc(keyOf(v))}">Customer details</button></div>`
       + '<div class="actions"><button class="btn" data-act="myDetails">My details on invoices</button></div>'
@@ -1344,9 +1377,9 @@ const SHEETS = {
     return form('Go to a day or week', field('jday','Day','',`type="date" min="${cfg().startDate}"`) + `<label class="f" for="jweek">Or pick a week<select id="jweek" name="jweek">${opts}</optgroup></select></label>`, 'Go');
   },
   editCust({key}){
-    const p = people().get(key);
+    const p = people().get(key) || {name:''};
     const spare = S.customers.has(key) && !records(key).length;
-    return form('Customer details', field('cname','Name',p.name,'autocomplete="off" dir="auto"') + field('ctag','Initial or street, if two share a name (optional)',p.tag||'','autocomplete="off" dir="auto"') + field('cphone','Phone',p.phone||'','inputmode="tel" autocomplete="off"') + field('caddr','Address',p.address||'','autocomplete="off" dir="auto"') + field('cemail','Email',p.email||'','inputmode="email" autocomplete="off"') + area('cnote','Note',p.note||''), 'Save details', spare?'customers':'');
+    return form(key ? 'Customer details' : 'New customer', field('cname','Name',p.name,'autocomplete="off" dir="auto"') + field('ctag','Initial or street, if two share a name (optional)',p.tag||'','autocomplete="off" dir="auto"') + field('cphone','Phone',p.phone||'','inputmode="tel" autocomplete="off"') + field('caddr','Address',p.address||'','autocomplete="off" dir="auto"') + field('cemail','Email',p.email||'','inputmode="email" autocomplete="off"') + area('cnote','Note',p.note||''), key ? 'Save details' : 'Add customer', spare?'customers':'');
   },
   dep({id}){
     const d = S.deposits.get(id); if (!d) return head('Deposit used');
@@ -1833,6 +1866,8 @@ function submit(f){
 
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
+  const sending = e.target.closest('a[data-send]');   /* the link opens the message by itself; save the PDF beside it */
+  if (sending) { const v = S.invoices.get(sending.dataset.send); if (v) savePdf(v); return; }
   if (e.target.closest('[data-act=undo]')) return undo();
   tracked(() => onClick(e));
 });
@@ -1897,6 +1932,7 @@ function onClick(e){
   if (d.act==='timeOn') return open('time',{date:S.sheet.args.date});
   if ('paid' in d) return open('paid',{key:d.paid});
   if (d.act==='newJob') return open('jobForm');
+  if (d.act==='newCust') return open('editCust',{key:'', id:''});
   if (d.act==='paid') return open('paid');
   if (d.act==='out' || d.act==='in' || d.act==='count' || d.act==='settings') return open(d.act);
   if (d.act==='level') {
