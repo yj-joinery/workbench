@@ -2061,13 +2061,37 @@ document.addEventListener('change', e => {
 });
 
 /* ---------- start ---------- */
-window.claude?.hot?.snapshot?.(() => ({tab:S.tab, filter:S.filter, sheet:S.sheet, values:[...document.querySelectorAll('#sheet input,#sheet select,#sheet textarea')].map(e => [e.id||e.name+':'+e.value, /checkbox|radio/.test(e.type)?e.checked:e.value])}));
+const PLACE = ['tab','filter','week','picked','bview','span','step','from','to','q'];
+const sheetFields = () => [...document.querySelectorAll('#sheet input,#sheet select,#sheet textarea')].filter(e => e.type!=='file').map(e => ({id:e.id, name:e.name, type:e.type, value:e.value, checked:e.checked}));
 let restore = null;
-function boot(prev){ if (prev?.tab) { S.tab = ['home','bookings','jobs','money','totals'].includes(prev.tab) ? prev.tab : 'home'; S.filter = prev.filter || 'all'; restore = prev; } start(); }
+/* until the records are in and it has been put back, the place to keep is still the old one */
+const place = () => restore || {...Object.fromEntries(PLACE.map(k => [k, S[k]])), y:scrollY, sheet:S.sheet, sheetY:$('#sheet').scrollTop, details:!!$('#details') && !$('#details').hidden, values:sheetFields()};
+window.claude?.hot?.snapshot?.(place);
+function boot(prev){
+  if (prev?.tab) {
+    for (const k of PLACE) if (prev[k]!==undefined) S[k] = prev[k];
+    if (!['home','bookings','jobs','money','totals'].includes(S.tab)) S.tab = 'home';
+    restore = prev;
+  }
+  start();
+}
+function refill(values){
+  for (const v of values) {
+    const el = v.id ? document.getElementById(v.id) : [...document.querySelectorAll('#sheet [name]')].find(e => e.name===v.name && e.value===v.value);
+    if (!el) continue;
+    if (/checkbox|radio/.test(v.type)) el.checked = v.checked; else el.value = v.value;
+  }
+  $('#sheet form')?.dispatchEvent(new Event('change'));
+}
 function doRestore(){
   if (!restore || !isReady()) return; const r = restore; restore = null;
-  if (!r.sheet) return;
-  try { openSheet(r.sheet.name, r.sheet.args); for (const [k,v] of r.values) { const el = document.getElementById(k); if (el) { if (/checkbox|radio/.test(el.type)) el.checked = v; else el.value = v; } } $('#sheet form')?.dispatchEvent(new Event('change')); } catch { closeSheet(); }
+  if (r.sheet) try {
+    openSheet(r.sheet.name, r.sheet.args);
+    refill(r.values || []); refill(r.values || []);   /* twice: some boxes only appear once others are filled */
+    if (r.details && $('#details')) { $('#details').hidden = false; const b = $('#sheet [data-act=details]'); if (b) b.hidden = true; }
+    $('#sheet').scrollTop = r.sheetY || 0;
+  } catch { closeSheet(); }
+  scrollTo(0, r.y || 0);
 }
 async function start(){
   render();

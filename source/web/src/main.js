@@ -139,6 +139,7 @@ function load() {
 async function leave() {
   if (!confirm('Sign out on this device? Anything not yet sent is lost if you have no signal.')) return;
   try { localStorage.removeItem(trustKey()); } catch {}
+  forget = true;
   await signOut(auth);
   try { await terminate(fs); await clearIndexedDbPersistence(fs); } catch {}
   location.reload();
@@ -183,7 +184,20 @@ const trustKey = () => `jobbook-synced:${config.projectId}:${user?.uid}`;
 const trusted = () => { try { return localStorage.getItem(trustKey()) === '1'; } catch { return false; } };
 
 const things = { db: () => dbReady, downloads: () => downloads, share: () => share, account: () => account, mail: () => mail };
-window.claude = { use: async name => things[name] ? things[name]() : null };
+/* where you were in the app, kept so that a reload (or the phone restarting the app) puts you back there */
+const PLACE = 'wb-place', BACK_WITHIN = 30 * 60000;
+let whereNow = null, forget = false;
+function lastPlace() {
+  try { const p = JSON.parse(localStorage.getItem(PLACE)); localStorage.removeItem(PLACE); return p && Date.now() - p.at < BACK_WITHIN ? p : undefined; }
+  catch { return undefined; }
+}
+function keepPlace() {
+  if (!whereNow || forget) return;
+  try { localStorage.setItem(PLACE, JSON.stringify({ ...whereNow(), at: Date.now() })); } catch {}
+}
+addEventListener('pagehide', keepPlace);
+document.addEventListener('visibilitychange', () => { if (document.hidden) keepPlace(); });
+window.claude = { use: async name => things[name] ? things[name]() : null, hot: { data: lastPlace(), snapshot: fn => { whereNow = fn; } } };
 
 document.addEventListener('DOMContentLoaded', () => {
   backButton();
