@@ -1027,13 +1027,13 @@ function drawInvoice(v){
   if (pages.length>1) pages.forEach((cv,i) => { g = cv.getContext('2d'); g.textBaseline = 'top'; font(20); text('Invoice '+invNum(v.no)+' · page '+(i+1)+' of '+pages.length, W-M, H_-48, 'right', '#53625c'); });
   return pages;
 }
-/* a saved number as WhatsApp wants it: country code, digits only; UK landlines are left out */
+/* a saved number as WhatsApp wants it: country code, digits only; landlines can have WhatsApp too */
 const waNumber = phone => {
   let d = String(phone||'').replace(/\(0\)/g,'').replace(/[^\d+]/g,'');
   if (d.startsWith('+')) d = d.slice(1); else if (d.startsWith('00')) d = d.slice(2);
   else if (d.startsWith('0')) d = '44'+d.slice(1); else if (/^7\d{9}$/.test(d)) d = '44'+d;
   d = d.replace(/\D/g,'').replace(/^440/,'44');
-  return d.length>=10 && d.length<=15 && !/^44[123]/.test(d) ? d : '';
+  return d.length>=10 && d.length<=15 ? d : '';
 };
 const waPhone = v => waNumber(v.phone) || waNumber(S.customers.get(keyOf(v))?.phone);
 function waLink(v){
