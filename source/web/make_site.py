@@ -19,7 +19,7 @@ head = ('<link rel="manifest" href="manifest.webmanifest">\n'
         '<meta name="theme-color" content="#e8ece9" media="(prefers-color-scheme: light)">\n'
         '<meta name="theme-color" content="#0f1412" media="(prefers-color-scheme: dark)">\n'
         '<meta name="robots" content="noindex">\n'
-        '<link rel="icon" href="icon-192.png">\n'
+        '<link rel="icon" href="logo-192.png">\n'
         '<link rel="stylesheet" href="fonts.css">\n<link rel="stylesheet" href="web.css">\n</head>')
 assert html.count('</head>') == 1; html = html.replace('</head>', head)
 mark = '<script id="parsha"'; assert html.count(mark) == 1
@@ -46,7 +46,7 @@ if a.fake:
     cmd += [f'--alias:firebase/{m}={W/"test"/"fake"/(m+".js")}' for m in ('app', 'auth', 'firestore')]
 subprocess.run(cmd, check=True, cwd=W)
 for f in ('web.css',): shutil.copy(W/'src'/f, out/f)
-for f in ('icon-192.png', 'icon-512.png', 'icon-maskable-512.png'): shutil.copy(W/'icons'/f, out/f)
+for f in ('logo-192.png', 'logo-512.png', 'logo-maskable-512.png'): shutil.copy(W/'icons'/f, out/f)
 
 # 4. the database settings
 cfg = 'null'; gmail = ''
@@ -64,8 +64,8 @@ if a.config:
 (out/'manifest.webmanifest').write_text(json.dumps({
     'name': 'Workbench', 'short_name': 'Workbench', 'id': './', 'start_url': './', 'scope': './', 'display': 'standalone',
     'background_color': '#e8ece9', 'theme_color': '#e8ece9',
-    'icons': [{'src': 'icon-192.png', 'sizes': '192x192', 'type': 'image/png'}, {'src': 'icon-512.png', 'sizes': '512x512', 'type': 'image/png'},
-              {'src': 'icon-maskable-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'maskable'}]}, indent=1))
+    'icons': [{'src': 'logo-192.png', 'sizes': '192x192', 'type': 'image/png'}, {'src': 'logo-512.png', 'sizes': '512x512', 'type': 'image/png'},
+              {'src': 'logo-maskable-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'maskable'}]}, indent=1))
 files = sorted(str(p.relative_to(out)) for p in out.rglob('*') if p.is_file())
 version = hashlib.sha256(b''.join((out/f).read_bytes() for f in files)).hexdigest()[:12]
 sw = (W/'src'/'sw.js').read_text().replace('__VERSION__', version).replace('__FILES__', json.dumps(['./'] + files))
