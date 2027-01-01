@@ -480,8 +480,8 @@ function thank(done){
   if (from && total>0) openSheet('thanks', {amount:total, cid:from.cid||'', customer:from.customer||''});
 }
 function thanksText(a){
-  const owed = dueOf(keyOf(a)), me = S.settings.get('invoice')?.name;
-  return (cfg().thanksText || THANKS).replace(/\{amount\}/g, gbp(a.amount)) + (owed>0 && (cfg().thanksOwed ?? OWING).trim() ? '\n'+(cfg().thanksOwed ?? OWING).trim().replace(/\{owed\}/g, gbp(owed)) : '') + (me ? '\n'+me : '');
+  const owed = dueOf(keyOf(a));
+  return (cfg().thanksText || THANKS).replace(/\{amount\}/g, gbp(a.amount)) + (owed>0 && (cfg().thanksOwed ?? OWING).trim() ? '\n'+(cfg().thanksOwed ?? OWING).trim().replace(/\{owed\}/g, gbp(owed)) : '');
 }
 const phoneOf = a => S.customers.get(keyOf(a))?.phone || '';
 function thanksLink(a, how, msg){
@@ -1732,7 +1732,7 @@ const SHEETS = {
   settings(){
     const c = cfg(), before = oldPaid();
     return form('Settings', `<h3>Starting money</h3><p class="small muted" style="margin:4px 0 0">What you held when these records began, plus anything paid to you since that was owed from before. Change it if your first count shows these were out of date.</p>`
-      + `<div class="row2">${money$('bank','Bank (£)',plain(c.bank+before.bank))}${money$('cash','Cash (£)',plain(c.cash+before.cash))}</div>${field('startDate','Records start',c.startDate,'type="date"')}<h3 style="margin:16px 0 4px">After a payment</h3>${tick('thanks','Offer a thank-you message', c.thanks!==false)}${area('thanksText','First line. {amount} becomes what they paid.', c.thanksText || THANKS)}${area('thanksOwed','Second line, only if they still owe. {owed} becomes what is left. Empty it to leave the line out.', c.thanksOwed ?? OWING)}<p class="small muted" style="margin:6px 0 0">Your name at the end comes from My details on invoices.</p>`, 'Save settings')
+      + `<div class="row2">${money$('bank','Bank (£)',plain(c.bank+before.bank))}${money$('cash','Cash (£)',plain(c.cash+before.cash))}</div>${field('startDate','Records start',c.startDate,'type="date"')}<h3 style="margin:16px 0 4px">After a payment</h3>${tick('thanks','Offer a thank-you message', c.thanks!==false)}${area('thanksText','First line. {amount} becomes what they paid.', c.thanksText || THANKS)}${area('thanksOwed','Second line, only if they still owe. {owed} becomes what is left. Empty it to leave the line out.', c.thanksOwed ?? OWING)}`, 'Save settings')
       + '<div class="actions" style="margin-top:14px"><button class="btn" data-act="myDetails">My details on invoices</button></div>'
       + (S.dl ? '<div class="actions"><button class="btn" data-dl="all">Download everything</button></div>' : '')
       + (S.acct?.html() || '');
