@@ -111,11 +111,12 @@ const account = {
     <div class="actions"><button type="button" class="btn" data-web="signout">Sign out</button></div>`
 };
 
-function backup() {
+function backup(name = 'Workbench backup') {
   if (!db?.ready()) return say('Still loading your records. Try again in a moment.');
   const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
-  download(`Workbench backup ${day}.json`, JSON.stringify({ app: 'job-book', version: 1, saved: day, collections: db.dump() }));
+  download(`${name} ${day}.json`, JSON.stringify({ app: 'job-book', version: 1, saved: day, collections: db.dump() }));
   say('Saved to your downloads. Keep it private: it has your customers in it.');
+  return true;
 }
 
 function load() {
@@ -128,12 +129,25 @@ function load() {
     const got = readBackup(await file.text(), COLLS);
     if (!got) return say("That isn't a Workbench backup file.");
     if (!navigator.onLine) return say('Connect to the internet first, then load it.');
+    if (got.fresh) return startOver(got);
     if (!confirm(`Load ${got.count} records${got.saved ? ' saved on ' + got.saved : ''}? Records with the same entry are replaced. Nothing else is removed.`)) return;
     say('Loading…');
     try { const n = await db.load(got.collections); say(`Loaded ${n} records.`); }
     catch (e) { console.error(e); say("Couldn't load it. Check your signal and try again."); }
   });
   input.click();
+}
+
+/* a file that replaces the records: bookings and settings stay, and a copy of how things were is saved first */
+async function startOver(got) {
+  if (!db?.ready()) return say('Still loading your records. Try again in a moment.');
+  if (!confirm('Start again from this file?\n\nYour bookings and settings are kept. Everything else in the app is cleared and replaced with the figures in the file.\n\nA copy of how it is now is saved to your downloads first.')) return;
+  if (!backup('Workbench before starting again')) return;
+  say('Loading…');
+  try {
+    const r = await db.startAgain(got.collections);
+    say(`Done. ${r.bookings} ${r.bookings === 1 ? 'booking' : 'bookings'} kept and the new figures loaded.`);
+  } catch (e) { console.error(e); say("Couldn't load it. Check your signal and try again."); }
 }
 
 async function leave() {

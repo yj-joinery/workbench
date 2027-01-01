@@ -1,5 +1,6 @@
 /* The app was written against a small database interface. This gives it the same one on top of Firestore. */
-import { collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch, getDocsFromCache } from 'firebase/firestore';
+import { collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch, getDocsFromCache, getDocsFromServer } from 'firebase/firestore';
+import { startAgain } from './fresh.js';
 
 const clean = d => JSON.parse(JSON.stringify(d));
 
@@ -47,6 +48,19 @@ export function makeDb(fs, { colls, trusted, onSynced, onWriteError, onReadError
         await batch.commit();
       }
       return rows.length;
+    },
+    /* reads what the server holds (so an entry made on another device is not missed), then changes it in one go */
+    async startAgain(collections) {
+      const now = {};
+      for (const c of colls) now[c] = Object.fromEntries((await getDocsFromServer(collection(fs, c))).docs.map(d => [d.id, clean(d.data())]));
+      const plan = startAgain(now, collections, colls);
+      const ops = [...plan.set.map(([c, id, v]) => b => b.set(doc(fs, c, id), clean(v))), ...plan.remove.map(([c, id]) => b => b.delete(doc(fs, c, id)))];
+      for (let i = 0; i < ops.length; i += 450) {
+        const batch = writeBatch(fs);
+        for (const op of ops.slice(i, i + 450)) op(batch);
+        await batch.commit();
+      }
+      return { loaded: Object.values(collections).reduce((n, d) => n + Object.keys(d).length, 0), removed: plan.remove.length, bookings: plan.bookings };
     }
   };
 }
@@ -55,7 +69,7 @@ export function makeDb(fs, { colls, trusted, onSynced, onWriteError, onReadError
 export function readBackup(text, colls) {
   let f;
   try { f = JSON.parse(text); } catch { return null; }
-  if (f?.app !== 'job-book' || typeof f.collections !== 'object' || !f.collections) return null;
+  if (!['job-book', 'job-book-fresh'].includes(f?.app) || typeof f.collections !== 'object' || !f.collections) return null;
   let count = 0;
   for (const [name, docs] of Object.entries(f.collections)) {
     if (!colls.includes(name) || typeof docs !== 'object' || !docs) return null;
@@ -64,5 +78,5 @@ export function readBackup(text, colls) {
       count++;
     }
   }
-  return { collections: f.collections, count, saved: f.saved || '' };
+  return { collections: f.collections, count, saved: f.saved || '', fresh: f.app === 'job-book-fresh' };
 }
