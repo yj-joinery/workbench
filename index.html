@@ -706,6 +706,13 @@ const jobDate = j => j.kind==='big' && j.done ? j.doneDate : j.date;
 const boughtAll = () => list(S.jobs).flatMap(j => (j.costs||[]).filter(x => since(x.date) || !gone(j)).map(x => ({j,x}))).sort((a,b) => b.x.date.localeCompare(a.x.date) || String(b.x.id).localeCompare(String(a.x.id)));
 const stockAll = () => list(S.money).filter(m => m.type==='out' && m.category==='Tools and stock' && since(m.date)).sort((a,b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 function gone(j){ const c = calc(j); return !since(jobDate(j)) && c.priced && c.owed===0 && (j.kind!=='big' || j.done); }
+/* a debt from before the records start: paying it adds to what was started with */
+const fromBefore = j => j.kind==='owed' || (!since(jobDate(j)) && !(j.kind==='big' && !j.done));
+function oldPaid(){
+  const p = {bank:0, cash:0, none:0};
+  for (const j of list(S.jobs).filter(fromBefore)) for (const x of j.payments||[]) if (since(x.date)) p[x.how||'none'] += x.amount;
+  return p;
+}
 const inList = j => since(jobDate(j)) || (j.kind==='big' && !j.done);
 const weeksTo = d => Math.round((at(saturday(d)) - at(saturday(today()))) / (7*864e5));
 const jobsFor = f => list(S.jobs).filter(j => f==='owes' ? owing(j) : f==='noprice' ? !priced(j) : inList(j) && (f==='big' ? j.kind==='big' : f==='sukkos' ? j.sukkos : true));
@@ -884,7 +891,7 @@ function range(){
 /* what has moved, for the dates that pass the test; how narrows it to cash or bank */
 function flows(test, how){
   const ok = x => how===undefined || x.how===how;
-  const pays = list(S.jobs).flatMap(j => j.payments||[]).filter(p => test(p.date) && ok(p));
+  const pays = list(S.jobs).filter(j => !fromBefore(j)).flatMap(j => j.payments||[]).filter(p => test(p.date) && ok(p));
   const money = list(S.money).filter(m => test(m.date) && ok(m));
   const outs = money.filter(m => m.type==='out');
   return {
@@ -906,13 +913,13 @@ function totals(r){
   const P = v => ({p:v}), H = v => ({h:v});
   const counted = list(S.jobs).flatMap(j => counts(j).filter(x => r.test(x.date)).map(x => ({j, ...x})));
   const earned = f => sum(counted.filter(x => f(x.j)), x => x.earned);
-  const p = period(r.test), c = cfg();
+  const p = period(r.test), c = cfg(), before = oldPaid();
   const sold = counted.filter(x => priced(x.j) && x.j.kind!=='mats');
   /* materials come off as soon as they are bought. Until a job is priced and finished, only what has been paid towards them comes in */
   let matsIn = 0, matsOut = 0;
   for (const j of list(S.jobs).filter(j => j.kind!=='owed' && (j.kind==='mats' || !priced(j) || !calc(j).on))) {
     let left = j.kind!=='mats' ? calc(j).all : priced(j) ? j.price : Infinity;
-    for (const x of [...(j.payments||[])].sort((a,b) => a.date.localeCompare(b.date))) { const take = Math.max(Math.min(x.amount, left), 0); left -= take; if (since(x.date) && r.test(x.date)) matsIn += take; }
+    for (const x of [...(j.payments||[])].sort((a,b) => a.date.localeCompare(b.date))) { const take = Math.max(Math.min(x.amount, left), 0); left -= take; if (!fromBefore(j) && since(x.date) && r.test(x.date)) matsIn += take; }
     matsOut += sum((j.costs||[]).filter(x => since(x.date) && r.test(x.date)), x => x.amount);
   }
   const used = sum(sold, x => x.mats) + matsOut, brought = sum(sold, x => x.earned + x.mats) + matsIn;
@@ -932,10 +939,10 @@ function totals(r){
     {title:'Overheads', split:true, rows:[row('Bought',F,f => f.cat('Tools and stock'),true)]},
     {title:'Personal spending', split:true, rows:[...F[2].cats.filter(([n]) => n!=='Tools and stock').map(([n]) => row(catName(n),F,f => f.cat(n))), row('Total',F,f => f.spent - f.cat('Tools and stock'),true)]},
     {title:'How the money check adds up', split:true, rows:[
-      ['Started with: bank',[null,c.bank,c.bank]], ['Started with: cash',[c.cash,null,c.cash]],
+      ['Started with: bank',[null,c.bank+before.bank,c.bank+before.bank]], ['Started with: cash',[c.cash+before.cash,null,c.cash+before.cash]], ...(before.none?[['Started with: not marked yet',[null,null,before.none]]]:[]),
       row('Job payments',A,f => f.jobPay), row('Deposits',A,f => f.deposits), row('Other money in',A,f => f.otherIn),
       row('Customer materials',A,f => -f.materials), row('Overheads',A,f => -f.cat('Tools and stock')), row('Personal spending',A,f => f.cat('Tools and stock') - f.spent), ['Moved between cash and bank',[-moved,moved,0]],
-      ['You should be holding',[now.cash,now.bank,shouldHold()],true], ...(now.none?[['Of that, not marked yet',[null,null,now.none]]]:[])]},
+      ['You should be holding',[now.cash,now.bank,shouldHold()],true], ...(now.none?[['Of that, not marked yet',[null,null,now.none]]]:[]), ...(before.bank||before.cash?[['Old debts paid, inside "Started with"',[before.cash,before.bank,before.cash+before.bank]]]:[])]},
     {title:'Owed to you now', rows:[...owed.map(([n,v]) => [n,P(v)]), ['Owed to you',P(sum(owed, o => o[1])),true], ['Deposits you are holding',P(sum(list(S.deposits), d => d.amount))]]}
   ];
   if (last && last.expectedBank != null) out.push({title:'Last count, '+dShort(last.date), rows:[['Bank',P(last.bank)], ['Cash',P(cashOf(last))], ['Counted',P(last.bank+cashOf(last)),true], ['Bank over (short if minus)',P(last.bank-last.expectedBank)], ['Cash over (short if minus)',P(cashOf(last)-last.expectedCash)]]});
@@ -1040,7 +1047,7 @@ function report(a){
     for (const {j,x,part,last} of bigOn(d)) work.push([labelOf(j)+' (big job)', j.what||'', H(x.hours), part?P(part.earned):'Big job', last?paidText(j):'']);
     for (const x of list(S.time).filter(x => x.date===d)) work.push([[timeKind(x), labelOf(x)].filter(Boolean).join(': '), x.note||'', H(x.hours), 'Unpaid', '']);
     const mats = list(S.jobs).flatMap(j => (j.costs||[]).filter(x => x.date===d).map(x => [[x.what,x.supplier].filter(Boolean).join(', ')||'Materials', labelOf(j), howName(x.how), P(x.amount)]));
-    const got = [...list(S.jobs).flatMap(j => (j.payments||[]).filter(x => x.date===d).map(x => [labelOf(j), howName(x.how), P(x.amount)])), ...list(S.deposits).filter(x => x.date===d).map(x => [labelOf(x)+' (deposit)', howName(x.how), P(x.amount)])];
+    const got = [...list(S.jobs).filter(j => !fromBefore(j)).flatMap(j => (j.payments||[]).filter(x => x.date===d).map(x => [labelOf(j), howName(x.how), P(x.amount)])), ...list(S.deposits).filter(x => x.date===d).map(x => [labelOf(x)+' (deposit)', howName(x.how), P(x.amount)])];
     const spentOn = list(S.money).filter(m => m.date===d && m.type==='out'), line = m => [[catName(m.category),m.note].filter(Boolean).join(', '), howName(m.how), P(m.amount)];
     const sections = [pairs('', [['Earned',P(p.earned),true], ['Hours',H(p.hours+p.bigHours)], ['An hour',p.rate==null?'–':P(p.rate)]]), {title:'Work', cols:[['Name',1.6],['Job',2],['Time',.8,'r'],['Amount',1,'r'],['Paid',1.2,'r']], rows:work}];
     if (mats.length) sections.push({title:'Customer materials', cols:[['Item',2],['For',2],['Paid with',1],['Cost',1,'r']], rows:mats});
@@ -1075,11 +1082,11 @@ function report(a){
   if (a.kind==='totals') { const r = range(); return {file:'totals-'+r.file, title:'Totals: '+r.title, sub:r.sub, sections:totalSections(r)}; }
   const times = list(S.time).filter(x => since(x.date)).sort((x,y) => x.date.localeCompare(y.date));
   const mats = list(S.jobs).flatMap(j => (j.costs||[]).filter(x => since(x.date)).map(x => [x.date, labelOf(j), x])).sort((x,y) => x[0].localeCompare(y[0]));
-  const pays = list(S.jobs).flatMap(j => (j.payments||[]).filter(x => since(x.date)).map(x => [x.date, labelOf(j), x])).sort((x,y) => x[0].localeCompare(y[0]));
+  const pays = list(S.jobs).flatMap(j => (j.payments||[]).filter(x => since(x.date)).map(x => [x.date, labelOf(j), x, fromBefore(j)])).sort((x,y) => x[0].localeCompare(y[0]));
   return {file:'workbench-'+today(), title:'Workbench: everything', sub:stamp, sections:[
     jobSection('Jobs', list(S.jobs).filter(j => !gone(j))),
     {title:'Materials', cols:[['Date',1],['Customer',1.5],['Item',2],['Bought from',1.5],['Paid with',1],['Cost',1,'r']], rows:mats.map(([d,n,x]) => [dShort(d), n, x.what||'', x.supplier||'', howName(x.how), P(x.amount)])},
-    {title:'Payments', cols:[['Date',1],['Customer',2],['Kind',1],['Paid by',1],['Amount',1,'r']], rows:pays.map(([d,n,x]) => [dShort(d), n, x.dep?'Deposit':'Payment', howName(x.how), P(x.amount)])},
+    {title:'Payments', cols:[['Date',1],['Customer',2],['Kind',1],['Paid by',1],['Amount',1,'r']], rows:pays.map(([d,n,x,old]) => [dShort(d), n, old?'Old debt':x.dep?'Deposit':'Payment', howName(x.how), P(x.amount)])},
     depositSection(list(S.deposits)),
     {title:'Quotes and admin', cols:[['Date',1],['Kind',1],['Who for',1.5],['Note',2],['Time',1,'r']], rows:times.map(x => [dShort(x.date), timeKind(x), labelOf(x), x.note||'', H(x.hours)])},
     ...moneySections(), customerSection(), ...bookingSections(), invoiceSection(), otherInvSection(),
@@ -1479,7 +1486,7 @@ const SHEETS = {
     if (!c.priced) h += '<div class="actions"><button class="btn primary" data-sub="price">Add the price</button></div>';
     if (j.note) h += `<section class="card"><h2>Note</h2><p class="note" dir="auto">${esc(j.note)}</p></section>`;
     h += '<section class="card">';
-    if (j.kind==='owed') h += kv('Carried over',gbp(j.price))+kv('Paid',gbp(c.paid))+kv('Owed',gbp(c.owed));
+    if (j.kind==='owed') h += kv('Carried over',gbp(j.price))+kv('Paid',gbp(c.paid))+kv('Owed',gbp(c.owed))+'<p class="small muted" style="margin:8px 0 0">Payments on this add to your starting money. They are not counted as money received.</p>';
     else if (!c.priced) h += kv('Customer pays','Not set yet')+kv('Materials and costs',gbp(c.all))+kv('Paid so far',gbp(c.paid));
     else if (j.kind==='mats') h += kv('They pay you',gbp(j.price))+kv('Cost you',gbp(c.all))+(j.price!==c.all ? kv('Your earnings',gbp(j.price-c.all)) : '')+kv('Paid so far',gbp(c.paid))+(c.owed<0 ? kv('Paid over the price',gbp(-c.owed)) : kv('Owed',gbp(c.owed)));
     else {
@@ -1619,7 +1626,7 @@ const SHEETS = {
     const jobsOn = list(S.jobs).filter(j => calc(j).on===date && !spread(j));
     const worked = bigOn(date);
     const mats = list(S.jobs).flatMap(j => (j.costs||[]).filter(x => x.date===date).map(x => ({j,x})));
-    const got = list(S.jobs).flatMap(j => (j.payments||[]).filter(x => x.date===date).map(x => ({j,x})));
+    const got = list(S.jobs).filter(j => !fromBefore(j)).flatMap(j => (j.payments||[]).filter(x => x.date===date).map(x => ({j,x})));
     const out = list(S.money).filter(m => m.date===date && m.type==='out');
     const deps = list(S.deposits).filter(d => d.date===date);
     const moves = list(S.moves).filter(m => m.date===date);
@@ -1723,9 +1730,9 @@ const SHEETS = {
       + `<div class="actions" style="margin-top:12px"><a class="btn primary" data-thanks="sms" href="${link('sms')}">Send as a text</a></div><div class="actions"><a class="btn" data-thanks="wa" href="${link('wa')}" target="_blank" rel="noopener">Send on WhatsApp</a></div><div class="actions"><button type="button" class="btn" data-act="close">Not now</button></div>`;
   },
   settings(){
-    const c = cfg();
-    return form('Settings', `<h3>Starting money</h3><p class="small muted" style="margin:4px 0 0">What you held when these records began. Change it if your first count shows these were out of date.</p>`
-      + `<div class="row2">${money$('bank','Bank (£)',plain(c.bank))}${money$('cash','Cash (£)',plain(c.cash))}</div>${field('startDate','Records start',c.startDate,'type="date"')}<h3 style="margin:16px 0 4px">After a payment</h3>${tick('thanks','Offer a thank-you message', c.thanks!==false)}${area('thanksText','First line. {amount} becomes what they paid.', c.thanksText || THANKS)}${area('thanksOwed','Second line, only if they still owe. {owed} becomes what is left. Empty it to leave the line out.', c.thanksOwed ?? OWING)}<p class="small muted" style="margin:6px 0 0">Your name at the end comes from My details on invoices.</p>`, 'Save settings')
+    const c = cfg(), before = oldPaid();
+    return form('Settings', `<h3>Starting money</h3><p class="small muted" style="margin:4px 0 0">What you held when these records began, plus anything paid to you since that was owed from before. Change it if your first count shows these were out of date.</p>`
+      + `<div class="row2">${money$('bank','Bank (£)',plain(c.bank+before.bank))}${money$('cash','Cash (£)',plain(c.cash+before.cash))}</div>${field('startDate','Records start',c.startDate,'type="date"')}<h3 style="margin:16px 0 4px">After a payment</h3>${tick('thanks','Offer a thank-you message', c.thanks!==false)}${area('thanksText','First line. {amount} becomes what they paid.', c.thanksText || THANKS)}${area('thanksOwed','Second line, only if they still owe. {owed} becomes what is left. Empty it to leave the line out.', c.thanksOwed ?? OWING)}<p class="small muted" style="margin:6px 0 0">Your name at the end comes from My details on invoices.</p>`, 'Save settings')
       + '<div class="actions" style="margin-top:14px"><button class="btn" data-act="myDetails">My details on invoices</button></div>'
       + (S.dl ? '<div class="actions"><button class="btn" data-dl="all">Download everything</button></div>' : '')
       + (S.acct?.html() || '');
@@ -2176,7 +2183,8 @@ function submit(f){
       write('settings','main',{...cfg(), lastCount:{...vals, date:today(), expected:shouldHold(), expectedBank:p.bank, expectedCash:p.cash}});
     } else {
       if (!v('startDate')) return fail('Pick the date your records start.');
-      write('settings','main',{...cfg(), ...vals, startDate:v('startDate'), thanks:on('thanks'), thanksText:v('thanksText'), thanksOwed:v('thanksOwed')});
+      const before = oldPaid();
+      write('settings','main',{...cfg(), bank:vals.bank-before.bank, cash:vals.cash-before.cash, startDate:v('startDate'), thanks:on('thanks'), thanksText:v('thanksText'), thanksOwed:v('thanksOwed')});
     }
     goBack(); return toast('Saved.');
   }
