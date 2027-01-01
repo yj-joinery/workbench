@@ -3,6 +3,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, terminate, clearIndexedDbPersistence } from 'firebase/firestore';
 import { makeDb, readBackup } from './adapter.js';
+import * as folder from './folder.js';
 import { makeMail } from './mail.js';
 
 const COLLS = __COLLS__;
@@ -87,7 +88,32 @@ function download(filename, data) {
   const a = document.createElement('a'); a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-const downloads = { save: async ({ filename, data }) => { download(filename, data); say('Saved to your downloads.'); return { status: 'saved' }; } };
+/* into the chosen folder if there is one, otherwise Downloads; says where it went */
+async function put(filename, data, keep) {
+  await folder.restored;
+  if (folder.name()) {
+    const blob = data instanceof Blob ? data : new Blob([data], { type: typeOf(filename) });
+    if (await folder.save(filename, blob, keep)) return `Saved to your ${folder.name()} folder.`;
+    download(filename, blob);
+    return `Couldn't use your ${folder.name()} folder, so it's in Downloads.`;
+  }
+  download(filename, data);
+  return 'Saved to your downloads.';
+}
+const downloads = { save: async ({ filename, data }) => { say(await put(filename, data)); return { status: 'saved' }; } };
+
+/* the Settings part for it; only where the browser can do it */
+const folderPart = () => !folder.supported() ? '' : `<h3 style="margin-top:20px">Where files are saved</h3>
+    <p class="small muted" style="margin:4px 0 8px">${folder.name() ? `Invoices and downloads go to the folder <b dir="auto">${esc(folder.name())}</b> on this device.`
+      : 'Invoices and downloads go to Downloads. Pick a folder here to use that instead, once on each device.'}</p>
+    <div class="actions"><button type="button" class="btn" data-web="folder">${folder.name() ? 'Change folder' : 'Choose a folder'}</button></div>
+    ${folder.name() ? '<div class="actions"><button type="button" class="btn" data-web="nofolder">Use Downloads again</button></div>' : ''}`;
+const drawFolder = () => { const box = $('#folderbox'); if (box) box.innerHTML = folderPart(); };
+folder.restored.then(drawFolder);
+async function setFolder() {
+  try { await folder.choose(); drawFolder(); say(`Files will now be saved to your ${folder.name()} folder.`); }
+  catch (e) { if (e?.name !== 'AbortError') { console.warn(e); say("Couldn't use that folder. Try making a new one and choosing it."); } }
+}
 
 const canSend = (() => {
   try { return !!navigator.canShare?.({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; }
@@ -104,18 +130,18 @@ const mail = makeMail(window.GMAIL_CLIENT_ID);
 
 /* ---------- account and backups (shown under Settings) ---------- */
 const account = {
-  html: () => `<h3 style="margin-top:20px">Backup and sign-in</h3>
+  html: () => `<div id="folderbox">${folderPart()}</div><h3 style="margin-top:20px">Backup and sign-in</h3>
     <p class="small muted" style="margin:4px 0 8px">Signed in as ${esc(user?.email)}.</p>
     <div class="actions"><button type="button" class="btn" data-web="backup">Save a backup copy</button></div>
     <div class="actions"><button type="button" class="btn" data-web="load">Load a backup or transfer file</button></div>
     <div class="actions"><button type="button" class="btn" data-web="signout">Sign out</button></div>`
 };
 
-function backup(name = 'Workbench backup') {
+async function backup(name = 'Workbench backup') {
   if (!db?.ready()) return say('Still loading your records. Try again in a moment.');
   const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
-  download(`${name} ${day}.json`, JSON.stringify({ app: 'job-book', version: 1, saved: day, collections: db.dump() }));
-  say('Saved to your downloads. Keep it private: it has your customers in it.');
+  const where = await put(`${name} ${day}.json`, JSON.stringify({ app: 'job-book', version: 1, saved: day, collections: db.dump() }), true);
+  say(`${where} Keep it private: it has your customers in it.`);
   return true;
 }
 
@@ -142,7 +168,7 @@ function load() {
 async function startOver(got) {
   if (!db?.ready()) return say('Still loading your records. Try again in a moment.');
   if (!confirm('Start again from this file?\n\nYour bookings and settings are kept. Everything else in the app is cleared and replaced with the figures in the file.\n\nA copy of how it is now is saved to your downloads first.')) return;
-  if (!backup('Workbench before starting again')) return;
+  if (!await backup('Workbench before starting again')) return;
   say('Loading…');
   try {
     const r = await db.startAgain(got.collections);
@@ -164,6 +190,8 @@ document.addEventListener('click', e => {
   if (what === 'backup') backup();
   if (what === 'load') load();
   if (what === 'signout') leave();
+  if (what === 'folder') setFolder();
+  if (what === 'nofolder') folder.forget().then(() => { drawFolder(); say('Back to Downloads.'); });
 });
 
 /* ---------- the phone's back button goes back one screen instead of leaving the app ---------- */

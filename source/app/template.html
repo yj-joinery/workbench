@@ -262,6 +262,23 @@ function saveCustomer(key, fields){
   for (const [coll,r] of theirs) if (r.cid!==id || r.customer!==c.name) write(coll, r.id, {...r, cid:id, customer:c.name});
   return id;
 }
+/* two entries for one person: everything under the other moves to the one kept; no amount changes */
+function mergeCustomers(keep, other){
+  const all = people(), a = all.get(keep), b = all.get(other);
+  if (!a || !b || keep===other) return null;
+  const theirs = records(other), gone = S.customers.get(other), cur = S.customers.get(keep) || {}, from = gone || {};
+  const fields = {name:a.name, tag:cur.tag||''}, extra = [];
+  for (const k of ['phone','address','email']) {
+    const mine = cur[k]||'', x = from[k]||'';
+    if (!mine) fields[k] = x;
+    else if (x && nameKey(x)!==nameKey(mine)) extra.push('Other '+k+': '+x);
+  }
+  fields.note = [cur.note, from.note!==cur.note && from.note, ...extra].filter(Boolean).join('\n');
+  const id = saveCustomer(keep, fields), name = S.customers.get(id).name;
+  for (const [coll,r] of theirs) write(coll, r.id, {...r, cid:id, customer:name});
+  if (gone) write('customers', other, null);
+  return id;
+}
 const jobsOf = k => list(S.jobs).filter(j => keyOf(j)===k);
 const depsOf = k => list(S.deposits).filter(d => keyOf(d)===k).sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 const held = k => sum(depsOf(k), d => d.amount);
@@ -1506,7 +1523,23 @@ const SHEETS = {
       + (times.length ? `<section class="card"><h2>Quotes and admin</h2>${times.map(timeRow).join('')}</section>` : '')
       + (invList().some(v => keyOf(v)===key) ? `<section class="card"><h2>Invoices</h2>${invList().filter(v => keyOf(v)===key).map(invLine).join('')}</section>` : '')
       + (mine.some(canInvoice) ? '<div class="actions"><button class="btn" data-act="invCust">Make invoice</button></div>' : '')
-      + '<div class="actions"><button class="btn" data-dl="cust">Download</button></div>';
+      + '<div class="actions"><button class="btn" data-dl="cust">Download</button></div>'
+      + (people().size>1 ? '<div class="actions"><button class="btn" data-act="merge">Same person twice? Merge</button></div>' : '');
+  },
+  merge({key}){
+    const p = people().get(key); if (!p) return head('Merge');
+    const others = [...people().values()].filter(o => o.key!==key).sort((a,b) => label(a).localeCompare(label(b)));
+    return head('Merge into '+esc(label(p))) + `<p class="muted" style="margin:0 0 10px">Pick the other entry for the same person. Everything on it moves to <b dir="auto">${esc(label(p))}</b>.</p><input class="search" id="mq" type="search" placeholder="Search name, address or phone" aria-label="Search customers">`
+      + `<section class="card">${others.map(o => `<button class="item" data-twin="${esc(o.key)}" data-mfind="${esc(nameKey([label(o), o.address, o.phone].filter(Boolean).join(' ')))}"><span class="l"><b dir="auto">${esc(label(o))}</b><small dir="auto">${esc([o.phone, o.address].filter(Boolean).join(' · ') || (jobsOf(o.key).length===1 ? '1 job' : jobsOf(o.key).length+' jobs'))}</small></span><span class="r">${dueOf(o.key) ? `<b>${gbp(dueOf(o.key))}</b>` : ''}</span></button>`).join('')}</section>`;
+  },
+  mergeSure({key, other}){
+    const a = people().get(key), b = people().get(other); if (!a || !b) return head('Merge');
+    const theirs = records(other), moving = [['jobs','job','jobs'],['bookings','booking','bookings'],['quotes','quote','quotes'],['deposits','deposit','deposits'],['invoices','invoice','invoices'],['tobuy','thing to buy','things to buy'],['time','time entry','time entries']]
+      .map(([coll,one,many]) => { const n = theirs.filter(x => x[0]===coll).length; return n ? n+' '+(n===1?one:many) : ''; }).filter(Boolean);
+    return form('Merge these two?', `<p style="margin:0 0 10px"><b dir="auto">${esc(label(b))}</b> goes into <b dir="auto">${esc(label(a))}</b> and is removed.</p>
+      <p style="margin:0 0 10px">Moving across: <b>${moving.join(', ') || 'details only'}</b>.</p>
+      <div class="kv sum"><span>Owes you, both together</span><b>${gbp(dueOf(key)+dueOf(other))}</b></div>
+      <p class="small muted" style="margin:10px 0 0">The name <b dir="auto">${esc(label(a))}</b> is kept. Any phone, address or email it is missing comes from the other one, and a different one is added to the note. No amounts change.</p>`, 'Merge them');
   },
   invoiceForm({id, job, key}){
     const old = id ? S.invoices.get(id) : null;
@@ -1695,7 +1728,7 @@ const SHEETS = {
 
 function drawSheet(){ $('#sheet').innerHTML = SHEETS[S.sheet.name](S.sheet.args); afterDraw(); }
 // screens you can come back to; a filled-in form is not one of them
-const HUBS = ['job','day','cust','booking','quote','buyItem','invoice','unmarked','settings','count'];
+const HUBS = ['job','day','cust','merge','booking','quote','buyItem','invoice','unmarked','settings','count'];
 const sameScreen = (a,b) => a.name===b.name && ['id','key','date'].every(k => a.args[k]===b.args[k]);
 function stillThere({name,args}){
   const coll = {job:'jobs', booking:'bookings', quote:'quotes', buyItem:'tobuy', invoice:'invoices'}[name];
@@ -2070,9 +2103,14 @@ function submit(f){
   if (name==='editCust') {
     const nm = v('cname'), tag = v('ctag'); if (!nm) return fail('Enter a name.');
     const clash = [...people().values()].some(p => p.key!==args.key && nameKey(p.name)===nameKey(nm) && nameKey(p.tag)===nameKey(tag));
-    if (clash) return fail('You already have a customer called that. Add an initial or street.');
+    if (clash) return fail('You already have a customer called that. Add an initial or street, or if it\'s the same person, use Merge on their page.');
     const key = saveCustomer(args.key, {name:nm, tag, phone:v('cphone'), address:v('caddr'), email:v('cemail'), note:v('cnote')});
     openSheet('cust',{key}); return toast('Saved.');
+  }
+  if (name==='mergeSure') {
+    const id = mergeCustomers(args.key, args.other); if (!id) return goBack();
+    S.stack = S.stack.filter(x => x.name!=='merge' && !(x.name==='cust' && [args.key, args.other].includes(x.args.key)));
+    openSheet('cust',{key:id}); return toast('Merged into one.');
   }
   if (name==='dep') {
     const a = need('amt','the amount'); if (a==null) return;
@@ -2184,6 +2222,8 @@ function onClick(e){
   if (d.dep) return openSheet('dep',{id:d.dep});
   if (d.act==='details') { $('#details').hidden = false; b.hidden = true; return $('#cphone').focus(); }
   if (d.act==='jobFor') return openSheet('jobForm',{key:S.sheet.args.key});
+  if (d.act==='merge') return openSheet('merge',{key:S.sheet.args.key});
+  if (d.twin!==undefined) return openSheet('mergeSure',{key:S.sheet.args.key, other:d.twin});
   if (d.act==='editCust') return openSheet('editCust',{key:S.sheet.args.key, id:S.sheet.args.key});
   if (d.act==='useDep') { const j = copy(S.jobs.get(S.sheet.args.id)), after = takeDeposits(j, keyOf(j)); write('jobs', j.id, j); return after(); }
   if (d.time) return openSheet('time',{id:d.time});
@@ -2288,6 +2328,7 @@ function onClick(e){
 document.addEventListener('submit', e => { e.preventDefault(); if (!isReady()) return toast('Still loading your records.'); tracked(() => submit(e.target)); });
 document.addEventListener('keydown', e => { if (e.key!=='Escape') return; if (S.sheet) goBack(); else if (S.tab==='money' && S.sub) leavePage(); });
 document.addEventListener('input', e => {
+  if (e.target.id==='mq') { const q = nameKey(e.target.value); return document.querySelectorAll('[data-mfind]').forEach(el => el.hidden = !el.dataset.mfind.includes(q)); }
   if (e.target.id!=='q') return;
   S.q = e.target.value;
   const q = nameKey(S.q); document.querySelectorAll('[data-find]').forEach(el => el.hidden = !el.dataset.find.includes(q));
