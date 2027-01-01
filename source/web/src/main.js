@@ -91,11 +91,12 @@ function download(filename, data) {
 /* into the chosen folder if there is one, otherwise Downloads; says where it went */
 async function put(filename, data, keep) {
   await folder.restored;
-  if (folder.name()) {
+  const which = /^Invoice \d+\.pdf$/.test(filename) && folder.name('inv') ? 'inv' : 'all', to = folder.name(which);
+  if (to) {
     const blob = data instanceof Blob ? data : new Blob([data], { type: typeOf(filename) });
-    if (await folder.save(filename, blob, keep)) return `Saved to your ${folder.name()} folder.`;
+    if (await folder.save(which, filename, blob, keep)) return `Saved to your ${to} folder.`;
     download(filename, blob);
-    return `Couldn't use your ${folder.name()} folder, so it's in Downloads.`;
+    return `Couldn't use your ${to} folder, so it's in Downloads.`;
   }
   download(filename, data);
   return 'Saved to your downloads.';
@@ -103,15 +104,26 @@ async function put(filename, data, keep) {
 const downloads = { save: async ({ filename, data }) => { say(await put(filename, data)); return { status: 'saved' }; } };
 
 /* the Settings part for it; only where the browser can do it */
-const folderPart = () => !folder.supported() ? '' : `<h3 style="margin-top:20px">Where files are saved</h3>
-    <p class="small muted" style="margin:4px 0 8px">${folder.name() ? `Invoices and downloads go to the folder <b dir="auto">${esc(folder.name())}</b> on this device.`
-      : 'Invoices and downloads go to Downloads. Pick a folder here to use that instead, once on each device.'}</p>
-    <div class="actions"><button type="button" class="btn" data-web="folder">${folder.name() ? 'Change folder' : 'Choose a folder'}</button></div>
-    ${folder.name() ? '<div class="actions"><button type="button" class="btn" data-web="nofolder">Use Downloads again</button></div>' : ''}`;
+const folderPart = () => {
+  if (!folder.supported()) return '';
+  const all = folder.name('all'), inv = folder.name('inv'), its = n => `the folder <b dir="auto">${esc(n)}</b>`;
+  const button = (web, text) => `<div class="actions"><button type="button" class="btn" data-web="${web}">${text}</button></div>`;
+  return `<h3 style="margin-top:20px">Where files are saved</h3>
+    <p class="small muted" style="margin:4px 0 0">Choose these once on each device.</p>
+    <p class="small" style="margin:12px 0 6px"><b>Invoices</b> go to ${inv ? its(inv) : all ? its(all) + ', with everything else' : 'Downloads'}.</p>
+    ${button('invfolder', inv ? 'Change invoices folder' : 'Choose a folder for invoices')}
+    ${inv ? button('noinvfolder', 'Keep invoices with everything else') : ''}
+    <p class="small" style="margin:16px 0 6px"><b>Everything else</b> (spreadsheets, reports, backups) goes to ${all ? its(all) : 'Downloads'}.</p>
+    ${button('folder', all ? 'Change folder' : 'Choose a folder')}
+    ${all ? button('nofolder', 'Use Downloads again') : ''}`;
+};
 const drawFolder = () => { const box = $('#folderbox'); if (box) box.innerHTML = folderPart(); };
 folder.restored.then(drawFolder);
-async function setFolder() {
-  try { await folder.choose(); drawFolder(); say(`Files will now be saved to your ${folder.name()} folder.`); }
+async function setFolder(which) {
+  try {
+    await folder.choose(which); drawFolder();
+    say(`${which === 'inv' ? 'Invoices' : folder.name('inv') ? 'Other files' : 'Files'} will now be saved to your ${folder.name(which)} folder.`);
+  }
   catch (e) { if (e?.name !== 'AbortError') { console.warn(e); say("Couldn't use that folder. Try making a new one and choosing it."); } }
 }
 
@@ -190,8 +202,10 @@ document.addEventListener('click', e => {
   if (what === 'backup') backup();
   if (what === 'load') load();
   if (what === 'signout') leave();
-  if (what === 'folder') setFolder();
-  if (what === 'nofolder') folder.forget().then(() => { drawFolder(); say('Back to Downloads.'); });
+  if (what === 'folder') setFolder('all');
+  if (what === 'invfolder') setFolder('inv');
+  if (what === 'nofolder') folder.forget('all').then(() => { drawFolder(); say('Back to Downloads.'); });
+  if (what === 'noinvfolder') folder.forget('inv').then(() => { drawFolder(); say('Invoices now go with everything else.'); });
 });
 
 /* ---------- the phone's back button goes back one screen instead of leaving the app ---------- */
