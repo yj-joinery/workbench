@@ -733,13 +733,14 @@ function owesView(){
 function jobs(){
   const season = inSukkos(today());
   const unpriced = list(S.jobs).some(j => !priced(j));
-  if ((S.filter==='sukkos' && !season) || (S.filter==='noprice' && !unpriced) || (S.filter==='invoices' && !S.invoices.size)) S.filter = 'all';
+  if ((S.filter==='sukkos' && !season) || (S.filter==='noprice' && !unpriced)) S.filter = 'all';
   const f = S.filter;
-  const chips = [['all','All'],['owes','Owes you'],['big','Big jobs'],['customers','Customers'], ...(S.invoices.size?[['invoices','Invoices']]:[]), ...(unpriced?[['noprice','No price']]:[]), ...(season?[['sukkos','Sukkos']]:[])];
+  const chips = [['all','All'],['owes','Owes you'],['big','Big jobs'],['customers','Customers'], ['invoices','Invoices'], ...(unpriced?[['noprice','No price']]:[]), ...(season?[['sukkos','Sukkos']]:[])];
   let h = `<div class="actions"><button class="btn primary" data-act="newJob">New job</button></div><div class="chips">${chips.map(([k,n])=>`<button class="chip" data-filter="${k}" aria-pressed="${f===k}">${n}</button>`).join('')}</div>`;
   if (f==='customers') return h + peopleView();
   if (f==='owes') return h + owesView();
-  if (f==='invoices') return h + `<section class="card">${invList().map(invLine).join('')}</section>`;
+  if (f==='invoices') return h + '<div class="actions"><button class="btn" data-act="otherInv">Invoice without a job</button></div><p class="small muted" style="margin:-4px 0 12px">It takes the next invoice number, but never counts towards your totals or what anyone owes you.</p>'
+    + (S.invoices.size ? `<section class="card">${invList().map(invLine).join('')}</section>` : '<p class="muted">No invoices yet.</p>');
   const all = jobsFor(f).sort((a,b) => (calc(b).on||b.date).localeCompare(calc(a).on||a.date) || b.id.localeCompare(a.id));
   if ((f==='big'||f==='sukkos') && all.length) {
     const c = all.map(calc), q = sum(all,j=>j.price), p = sum(c,x=>x.paid), k = sum(c,x=>x.all);
@@ -1058,7 +1059,7 @@ function report(a){
     {title:'Payments', cols:[['Date',1],['Customer',2],['Kind',1],['Paid by',1],['Amount',1,'r']], rows:pays.map(([d,n,x]) => [dShort(d), n, x.dep?'Deposit':'Payment', howName(x.how), P(x.amount)])},
     depositSection(list(S.deposits)),
     {title:'Quotes and admin', cols:[['Date',1],['Kind',1],['Who for',1.5],['Note',2],['Time',1,'r']], rows:times.map(x => [dShort(x.date), timeKind(x), labelOf(x), x.note||'', H(x.hours)])},
-    ...moneySections(), customerSection(), ...bookingSections(), invoiceSection(),
+    ...moneySections(), customerSection(), ...bookingSections(), invoiceSection(), otherInvSection(),
     ...totalSections({test:since})
   ].filter(s => s.rows.length)};
 }
@@ -1085,12 +1086,12 @@ const invNum = n => String(n).padStart(4,'0');
 const nextNo = () => Math.max(0, ...list(S.invoices).map(v => v.no)) + 1;
 const invTotal = v => sum(v.lines, x => x.amount);
 /* what has been paid towards it, up to now; a job deleted since keeps what was paid when the invoice was made */
-const invPaid = v => sum(v.lines, x => { const j = S.jobs.get(x.jobId); return Math.min(x.amount, j ? calc(j).paid : x.paid||0); });
+const invPaid = v => v.other ? Math.min(v.paid||0, invTotal(v)) : sum(v.lines, x => { const j = S.jobs.get(x.jobId); return Math.min(x.amount, j ? calc(j).paid : x.paid||0); });
 const invDue = v => invTotal(v) - invPaid(v);
 const canInvoice = j => priced(j) && j.price>0 && !gone(j);
 const invDesc = j => j.what || (j.kind==='mats' ? 'Materials supplied' : 'Work carried out');
 const longDate = iso => iso ? at(iso).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}) : '';
-const invLine = v => { const due = invDue(v); return `<button class="item" data-inv="${esc(v.id)}"><span class="l"><b dir="auto">No. ${invNum(v.no)} · ${esc(labelOf(v))}</b><small>${dShort(v.date)} · ${due>0 ? gbp(due)+' still to pay' : 'paid'}</small></span><span class="r"><b>${gbp(invTotal(v))}</b></span></button>`; };
+const invLine = v => { const due = invDue(v); return `<button class="item" data-inv="${esc(v.id)}"><span class="l"><b dir="auto">No. ${invNum(v.no)} · ${esc(v.other ? v.to : labelOf(v))}</b><small>${dShort(v.date)} · ${v.other ? 'separate · ' : ''}${due>0 ? gbp(due)+' still to pay' : 'paid'}</small></span><span class="r"><b>${gbp(invTotal(v))}</b></span></button>`; };
 /* the logo: shapes and lettering held as outlines, so it prints the same on any phone */
 const LOGO = {"x":2.0,"y":2.0,"w":596.0,"h":596.0,"parts":[["#1d5a48","M598 300L579.7 312.2L596.9 326L577.6 336.5L593.5 351.7L573.4 360.6L587.8 377.1L567 384.2L580 401.9L558.7 407.2L570.1 425.9L548.4 429.3L558.1 449L536.1 450.4L544.1 470.9L522.1 470.5L528.3 491.6L506.4 489.2L510.7 510.7L489.2 506.4L491.6 528.3L470.5 522.1L470.9 544.1L450.4 536.1L449 558.1L429.3 548.4L425.9 570.1L407.2 558.7L401.9 580L384.2 567L377.1 587.8L360.6 573.4L351.7 593.5L336.5 577.6L326 596.9L312.2 579.7L300 598L287.8 579.7L274 596.9L263.5 577.6L248.3 593.5L239.4 573.4L222.9 587.8L215.8 567L198.1 580L192.8 558.7L174.1 570.1L170.7 548.4L151 558.1L149.6 536.1L129.1 544.1L129.5 522.1L108.4 528.3L110.8 506.4L89.3 510.7L93.6 489.2L71.7 491.6L77.9 470.5L55.9 470.9L63.9 450.4L41.9 449L51.6 429.3L29.9 425.9L41.3 407.2L20 401.9L33 384.2L12.2 377.1L26.6 360.6L6.5 351.7L22.4 336.5L3.1 326L20.3 312.2L2 300L20.3 287.8L3.1 274L22.4 263.5L6.5 248.3L26.6 239.4L12.2 222.9L33 215.8L20 198.1L41.3 192.8L29.9 174.1L51.6 170.7L41.9 151L63.9 149.6L55.9 129.1L77.9 129.5L71.7 108.4L93.6 110.8L89.3 89.3L110.8 93.6L108.4 71.7L129.5 77.9L129.1 55.9L149.6 63.9L151 41.9L170.7 51.6L174.1 29.9L192.8 41.3L198.1 20L215.8 33L222.9 12.2L239.4 26.6L248.3 6.5L263.5 22.4L274 3.1L287.8 20.3L300 2L312.2 20.3L326 3.1L336.5 22.4L351.7 6.5L360.6 26.6L377.1 12.2L384.2 33L401.9 20L407.2 41.3L425.9 29.9L429.3 51.6L449 41.9L450.4 63.9L470.9 55.9L470.5 77.9L491.6 71.7L489.2 93.6L510.7 89.3L506.4 110.8L528.3 108.4L522.1 129.5L544.1 129.1L536.1 149.6L558.1 151L548.4 170.7L570.1 174.1L558.7 192.8L580 198.1L567 215.8L587.8 222.9L573.4 239.4L593.5 248.3L577.6 263.5L596.9 274L579.7 287.8Z"],["#f4c20d","M41 300a259 259 0 1 0 518 0a259 259 0 1 0 -518 0ZM47 300a253 253 0 1 1 506 0a253 253 0 1 1 -506 0Z"],["#f4c20d","M127 300a173 173 0 1 0 346 0a173 173 0 1 0 -346 0ZM133 300a167 167 0 1 1 334 0a167 167 0 1 1 -334 0Z"],["#ffffff","M115.8 279.1Q115.3 282.8 113.6 284.5Q112 286.3 109.8 285.9Q108.1 285.7 107.4 284.6Q106.7 283.5 106.9 282.1Q107.1 280.8 108 280.2Q108.9 279.6 110.2 279.3Q111.8 279 112.6 278.6Q113.4 278.1 113.5 277.3Q113.7 275.9 112.1 274.7Q110.4 273.5 106.8 272.9L72.8 267.4L71.3 271.1L69.7 270.8L72.1 255.5L73.8 255.8L74.1 259.7L99.1 263.7Q102.4 264.2 104.5 264.6Q106.6 265 107.9 265.4Q109.2 265.8 110.1 266.2Q110.9 266.7 111.8 267.3Q114.3 269.5 115.3 272.7Q116.3 275.9 115.8 279.1ZM114.1 236.2Q112.7 240.2 110.3 242.9Q107.9 245.6 104.9 246.9Q101.8 248.2 98.3 248.3Q94.9 248.3 91.4 247.1Q87.9 245.9 85.1 243.8Q82.4 241.6 80.8 238.7Q79.2 235.7 78.9 232.2Q78.7 228.6 80.1 224.6Q81.5 220.5 83.9 217.8Q86.3 215.1 89.3 213.8Q92.4 212.5 95.9 212.4Q99.3 212.4 102.8 213.6Q106.3 214.8 109 216.9Q111.7 219.1 113.4 222Q115 225 115.2 228.6Q115.5 232.1 114.1 236.2ZM111.6 235.3Q112.3 233.3 111.9 231.5Q111.5 229.7 110.3 228.2Q109 226.8 107.3 225.6Q105.6 224.4 103.6 223.6Q101.7 222.7 99.9 222.1Q98.1 221.4 96.1 221Q94.1 220.5 92 220.4Q89.9 220.2 88.1 220.6Q86.2 221 84.8 222.2Q83.4 223.3 82.7 225.4Q82 227.5 82.4 229.3Q82.8 231.1 84 232.5Q85.2 234 87 235.1Q88.7 236.3 90.6 237.2Q92.5 238 94.3 238.6Q96 239.3 98.1 239.7Q100.2 240.2 102.3 240.4Q104.3 240.5 106.2 240.1Q108.1 239.7 109.5 238.6Q110.9 237.4 111.6 235.3ZM123.7 211.8 122.2 211 123.2 207.1 97.1 192.7 94.4 195.7 93 194.9 100.5 181.3 101.9 182.1 100.9 185.9 127 200.3 129.7 197.4 131.2 198.2ZM154.3 167.6 118.2 167.3 137.8 183.2 141 180.6 142.3 181.7 135.3 190.4 134 189.3 135.8 185.6 112.5 166.8 109.4 169.4 108.1 168.4 115.8 158.8 143.5 158.9 128.6 146.9 125.4 149.5 124.1 148.5 131.2 139.8 132.5 140.8 130.6 144.5 156.2 165.2ZM164.7 156.1 163.6 154.7 166.1 151.6 147.3 128.3 143.7 130.1 142.7 128.8 164.3 111.3 171.3 118.5 169.8 119.7Q168.2 118.7 166.3 117.8Q164.4 116.8 162.4 116.1L153.4 123.4L172.2 146.7L181 139.6Q180.9 137.1 180.3 134.9Q179.8 132.8 179.2 130.7L181 129.2L186.2 138.7ZM172.2 134.4Q171.2 133.6 170 132.9Q168.8 132.2 167.4 131.6L162.4 135.7L160.8 133.8L165.8 129.7Q165.6 128.2 165.2 126.9Q164.7 125.6 164.2 124.5L165.6 123.3L173.6 133.2ZM195.1 132.6 194.3 131.1 197.3 128.4 183.4 102.1 179.6 103.1 178.8 101.6 193.3 93.9Q196.5 92.3 199.4 92Q202.4 91.7 204.8 93Q207.2 94.2 208.7 97.1Q210.2 100 209.8 102.8Q209.4 105.5 207.2 107.9L221.3 115.9L225.4 114.7L226.2 116.2L215.2 122L200 112.8L198.4 113.6L204.2 124.8L209.3 123.2L210.1 124.7ZM197.2 111.5 197.8 111.2Q200 110 201 108.7Q202 107.4 202.3 106Q202.7 104.5 202.4 103.1Q202.1 101.7 201.5 100.4Q200.3 98.2 198.6 97.3Q196.8 96.3 194.9 96.5Q194.1 96.6 193.2 96.9Q192.4 97.2 191.1 97.9L190.3 98.3ZM236.8 113.3 236.3 111.7 239.8 109.6 236.1 97.6 223.4 85.4Q222.4 84.5 221.7 84.1Q221 83.7 220.1 83.8Q219.1 83.9 217.6 84.2L217.1 82.6L235.1 77.2L235.6 78.8Q232.7 79.9 232 81Q231.3 82.1 232.6 83.4L241.5 92.7L241.6 92.6L243.8 81.6Q244.4 78.6 243.2 77.8Q242 77 238.3 78L237.8 76.4L251 72.4L251.5 74Q250.2 74.5 249.4 75Q248.6 75.5 248.1 76.1Q247.7 76.7 247.3 77.9Q247 79 246.6 80.8L243.7 95.4L247.3 107.4L251.2 107.2L251.7 108.8ZM293.9 103.5Q288.2 103.5 285.5 101.1Q282.9 98.7 282.9 94.8Q282.9 93 283.5 91.5Q284.1 90.1 285.5 88.7Q286.9 87.2 289.2 85.5Q291.5 83.8 294.9 81.5Q296.7 80.2 297.7 79.1Q298.7 78 299.1 76.8Q299.5 75.6 299.5 74.1Q299.5 71.5 298.6 70.5Q297.7 69.5 296.7 69.5Q295.7 69.5 294.8 70.4Q294 71.2 294 73.1Q294.1 74.7 294.9 76.3Q295.7 77.9 297.6 80.1L313.9 100L318.2 101.3L318.2 102.9L307.8 103L291.6 83.2Q289.3 80.4 288.7 78.5Q288 76.6 288 75.4Q288 72.9 289.4 71.1Q290.8 69.4 292.9 68.4Q295 67.5 297.2 67.5Q299.1 67.5 300.7 68.2Q302.3 68.9 303.3 70.2Q304.2 71.5 304.3 73.3Q304.3 75 303.4 76.5Q302.5 78.1 301.1 79.4Q299.7 80.7 298.2 81.8Q296.7 82.8 295.5 83.6Q294.3 84.4 292.9 85.6Q291.5 86.8 290.5 88.4Q289.5 90.1 289.5 92.4Q289.5 94.4 290.3 96.1Q291.1 97.9 292.6 99Q294.1 100.1 296.4 100.1Q298.9 100.1 301.1 98.8Q303.4 97.5 305 95.4Q306.7 93.2 307.6 90.6Q308.6 88 308.6 85.3Q308.6 84.4 308.3 84Q308.1 83.5 307.3 83.3Q306.5 83.1 304.7 82.9L304.7 81L316.3 80.9L316.3 82.8Q314.5 83.1 313.7 83.4Q312.8 83.7 312.5 84.3Q312.2 84.8 311.9 85.8Q310.5 91.2 307.9 95.2Q305.2 99.1 301.6 101.3Q298 103.5 293.9 103.5ZM341.3 106.7 341.8 105.1 345.8 105.3 354.3 76.8 350.8 74.8 351.3 73.2 367.1 77.9Q370.5 78.9 372.8 80.8Q375.1 82.6 375.9 85.2Q376.8 87.8 375.8 90.9Q374.9 94.1 372.6 95.7Q370.4 97.4 367.2 97.6L371.7 113.1L375.4 115.2L375 116.8L363.1 113.2L358.6 96L356.9 95.5L353.3 107.5L358 110L357.5 111.6ZM357.6 93.1 358.2 93.3Q360.5 94 362.2 93.8Q363.8 93.6 365.1 92.8Q366.4 92 367.2 90.8Q367.9 89.6 368.4 88.2Q369.1 85.8 368.5 83.9Q367.9 82 366.4 80.8Q365.7 80.3 364.9 79.9Q364.1 79.5 362.7 79.1L361.8 78.9ZM379.8 119.3 380.6 117.8 384.5 118.8 398.6 92.4 395.5 89.9 396.3 88.4 420.9 101.5 416.9 110.7 415.3 109.9Q415.6 108 415.7 105.9Q415.9 103.8 415.7 101.6L405.4 96.2L391.4 122.5L401.3 127.8Q403.6 126.8 405.4 125.4Q407.1 124.1 408.8 122.7L410.9 123.8L404.2 132.3ZM402.7 117.7Q403 116.5 403.2 115.1Q403.4 113.7 403.3 112.2L397.6 109.2L398.8 107L404.5 110.1Q405.8 109.3 406.8 108.4Q407.8 107.4 408.7 106.5L410.3 107.4L404.3 118.6ZM413.2 138.3 414.2 136.9 417.9 138.6 436.4 115.4 434 112.2 435 110.9 446.9 120.4Q450.1 122.9 451.6 125.8Q453.2 128.6 453 131.5Q452.8 134.3 450.8 136.8Q447.8 140.6 443.3 140.3Q438.8 140.1 433.5 135.9L431.4 134.2L424 143.5L427.8 147.8L426.7 149.1ZM432.9 132.3 433.2 132.5Q434.8 133.8 436.3 134.4Q437.7 134.9 439.1 134.8Q440.6 134.7 441.9 133.9Q443.2 133 444.6 131.3Q445.9 129.7 446.5 128.2Q447.1 126.8 446.9 125.6Q446.7 123.4 443.5 120.8L442.6 120.1ZM437.7 157.8 438.9 156.8Q440.6 158.1 441.7 158.7Q442.7 159.2 443.9 159.1Q445 158.9 446.9 158.3L469.1 150.5L471.4 145.9L477.7 149.4L462.2 179.8Q461.7 180.7 461.6 181.5Q461.5 182.2 461.9 183.1Q462.3 184 463.3 185.3L462.1 186.4L449.9 172.1L451.1 171Q452.5 172.5 453.4 173.2Q454.3 173.8 455 173.6Q455.7 173.3 456.4 171.8L466 154.8L465.9 154.7L448.9 160.7Q447.2 161.4 446.6 162.1Q446 162.9 446.4 164.1Q446.8 165.3 448.1 167.5L446.8 168.5ZM451.4 158.3 453.3 156.6 462.9 167.8 460.9 169.5ZM464.8 191.7 466.2 190.9 469 193.7 494.6 178.3 493.4 174.5 494.8 173.7 502.8 187 501.4 187.8 498.6 185 473.1 200.4 474.2 204.2 472.8 205ZM477.3 212.7 478.9 212.1 481.3 215.4 508.9 204.4 508.4 200.4 509.9 199.8 515.9 215.1Q517.3 218.4 517.2 221.4Q517.2 224.4 515.7 226.6Q514.2 228.9 511.2 230.1Q508.1 231.3 505.4 230.6Q502.7 229.8 500.6 227.4L491.1 240.6L491.8 244.8L490.3 245.4L485.7 233.9L496.5 219.7L495.8 218L484.1 222.6L485.1 227.8L483.6 228.5ZM498.1 217.1 498.3 217.7Q499.2 220 500.4 221.2Q501.6 222.3 503 222.8Q504.4 223.3 505.9 223.2Q507.3 223.1 508.7 222.5Q510.9 221.6 512.1 220Q513.2 218.3 513.2 216.4Q513.2 215.6 513 214.7Q512.8 213.8 512.3 212.5L511.9 211.6ZM493.2 263.5Q492.8 261.4 492.9 259.3Q493.1 257.3 493.8 254.8L491.7 253.6L491.4 252.2L502.7 249.1L503.4 250.9Q498.6 253.3 496.8 256.2Q495 259 495.8 262.9Q496.3 265.8 498 267.2Q499.6 268.6 502 268.2Q503.4 267.9 504.4 266.5Q505.4 265 506.3 261.9L507.4 257.9Q508.8 253.1 511 250.5Q513.3 247.9 516.9 247.2Q519.6 246.7 522 247.8Q524.4 248.9 526.2 251.3Q527.9 253.6 528.5 256.9Q529.4 261.5 527.2 265.3L529.8 265.9L530.1 267.4L520.2 269.7L519.9 267.8Q523.5 265.9 525 263.4Q526.5 260.9 525.9 257.6Q525.4 255.3 524.1 254.3Q522.7 253.2 520.7 253.6Q519.2 253.9 518.2 255.2Q517.2 256.6 516.3 259.7L515.1 263.7Q513.8 268.3 511.5 270.7Q509.3 273 505.6 273.7Q502.7 274.3 500.1 273.1Q497.5 271.9 495.7 269.4Q493.8 266.9 493.2 263.5ZM133 460.3 144.8 431.4 144.7 431.2 126.4 449.3 128.6 452.7 127.4 453.9 119.5 445.9 120.7 444.8 124.2 447 145.5 426 143.3 422.5 144.5 421.4 154.2 431.2 144.1 454.4 144.3 454.6 167.9 445.2 176.1 453.5 175 454.7 171.7 452.6 150.4 473.5 152.4 476.9 151.2 478.1 140.3 467.1 141.5 465.9 144.9 468 162.3 450.8 162.2 450.7 134.5 461.9ZM156.2 481.8 157.2 480.4Q159.1 481.2 160.3 481.5Q161.5 481.7 162.5 481.2Q163.6 480.8 165.2 479.7L184.5 466.2L185.4 461.1L192.5 462.7L185.8 496.2Q185.6 497.3 185.7 498Q185.8 498.8 186.5 499.5Q187.1 500.2 188.4 501.2L187.5 502.6L171.8 492.2L172.8 490.8Q174.5 491.8 175.5 492.2Q176.5 492.6 177.1 492.2Q177.7 491.7 178.1 490.1L182.6 471.2L182.5 471.1L167.8 481.5Q166.4 482.5 166 483.4Q165.6 484.3 166.3 485.4Q167 486.5 168.9 488.2L167.9 489.6ZM169.5 478.5 171 476.3 183.2 484.5 181.8 486.6ZM219.7 517.4 210.2 482.6 200.2 505.8 203.6 508.2 202.9 509.7 192.6 505.3 193.3 503.8 197.4 504.5 209.1 477 205.8 474.6 206.4 473.1 217.8 478 225.1 504.6 232.6 487.1 229.3 484.7 229.9 483.2 240.2 487.6 239.6 489.1 235.5 488.3 222.5 518.6ZM251.5 526.4Q246.4 525.2 242.9 522.2Q239.5 519.1 238.2 514.7Q236.8 510.3 238 505.2Q238.8 501.3 240.8 498.3Q242.8 495.3 245.7 493.4Q248.6 491.6 252.1 491Q255.5 490.4 259.4 491.2Q262.2 491.8 264.8 493.2Q267.4 494.5 269.3 496.3L269.5 496.3L271.9 494.5L273.3 494.8L270.9 505.6L268.7 505.2Q268.6 503.9 268.3 502.8Q268 501.7 267.7 500.7Q266.6 498 264.8 496.4Q262.9 494.8 260.1 494.1Q254.9 493 251.5 496.1Q248.1 499.2 246.5 506.6Q244.8 513.9 246.6 518.4Q248.4 522.8 253.3 523.9Q256.1 524.5 258.6 523.8Q261 523.1 263 521.3Q264 520.3 264.9 519.1Q265.8 517.8 266.4 516.2L268.4 516.7L265.7 529L264.1 528.6L262.9 525.3Q259.9 526.5 257.2 526.8Q254.5 527 251.5 526.4ZM298.1 531 298.1 529.3 302 528.5 302.7 498.6 298.9 497.7 298.9 496 314.5 496.4 314.4 498 310.6 498.8 309.8 528.7 313.7 529.7 313.6 531.4ZM275.4 530.5 275.4 528.8 279.4 527.9 280.1 498.1 276.2 497.1 276.2 495.5 291.8 495.8 291.7 497.5 287.9 498.3 287.2 528.1 291 529.2 290.9 530.8ZM283.1 513.5 283.1 510.9 307 511.4 306.9 514ZM322.5 530.4 322.2 528.7 325.9 527.2 321.1 497.6 317.1 497.4 316.9 495.8 344.4 491.3 346.8 501.1 344.9 501.4Q344.1 499.7 342.9 497.9Q341.7 496.2 340.3 494.6L328.8 496.4L333.6 525.9L344.8 524.1Q346 521.9 346.5 519.8Q347.1 517.6 347.6 515.5L350 515.1L349.8 525.9ZM339.7 515.3Q339.2 514.1 338.5 512.9Q337.9 511.6 336.9 510.5L330.5 511.5L330.2 509.1L336.5 508.1Q337.1 506.7 337.3 505.3Q337.6 504 337.7 502.7L339.5 502.4L341.6 514.9ZM372.5 519.8Q370.5 520.4 368.4 520.5Q366.4 520.6 363.8 520.2L362.9 522.5L361.5 522.9L357 512.2L358.8 511.3Q361.8 515.7 364.8 517.1Q367.8 518.5 371.6 517.3Q374.4 516.4 375.6 514.5Q376.7 512.7 376 510.4Q375.5 509 374 508.2Q372.5 507.4 369.2 506.9L365.1 506.4Q360.1 505.7 357.3 503.7Q354.4 501.8 353.3 498.4Q352.4 495.8 353.2 493.2Q354 490.7 356.1 488.7Q358.2 486.6 361.4 485.6Q365.8 484.1 369.9 485.8L370.1 483.1L371.6 482.7L375.1 492.1L373.2 492.7Q371 489.4 368.3 488.2Q365.6 487 362.4 488.1Q360.2 488.8 359.3 490.3Q358.4 491.8 359.1 493.7Q359.6 495.2 361.1 496Q362.6 496.8 365.8 497.3L369.8 498Q374.6 498.7 377.2 500.6Q379.9 502.5 381 506.1Q382 508.8 381.1 511.6Q380.3 514.3 378.1 516.5Q375.8 518.7 372.5 519.8ZM398.6 509.1 397.9 507.6 402.2 504.2 388.4 477.7 381.8 481.1Q381.4 483.5 381.5 485.8Q381.5 488.2 381.8 490.1L380.2 491L376.9 480.9L404.4 466.6L410.7 475L409.2 475.9Q407.7 474.5 405.9 473.1Q404.1 471.6 401.9 470.7L395.3 474.1L409.1 500.6L414.4 499L415.2 500.5ZM428.4 492.6 427.4 491.3 429.9 488.2 411.7 464.4 408.1 466.1 407.1 464.8 429.3 447.9 436 455.3 434.5 456.4Q433 455.4 431.1 454.4Q429.2 453.4 427.2 452.7L418 459.7L436.1 483.4L445.1 476.6Q445.1 474.1 444.6 471.9Q444.1 469.7 443.5 467.7L445.4 466.2L450.3 475.9ZM436.4 471.2Q435.5 470.3 434.3 469.6Q433.1 468.8 431.7 468.3L426.6 472.2L425.1 470.2L430.3 466.3Q430.1 464.8 429.7 463.5Q429.2 462.2 428.7 461L430.2 459.9L437.9 470ZM458.5 468.8 457.3 467.7 459.2 464.1 437.4 443.9 434 446.1 432.8 445 444 432.9Q446.4 430.3 449.1 429.1Q451.8 427.8 454.5 428.2Q457.2 428.6 459.6 430.8Q462 433.1 462.5 435.8Q463 438.5 461.7 441.5L477.7 444.4L481.2 441.9L482.4 443.1L473.9 452.2L456.5 448.5L455.3 449.8L464.5 458.4L468.8 455.3L470 456.4ZM453.5 448.2 453.9 447.7Q455.6 445.9 456.1 444.3Q456.7 442.8 456.5 441.3Q456.4 439.8 455.6 438.5Q454.9 437.3 453.8 436.3Q452 434.6 450.1 434.3Q448.1 434 446.4 434.8Q445.6 435.2 444.9 435.8Q444.2 436.3 443.2 437.4L442.6 438.1Z"],["#f4c20d","M76 300L86 290L96 300L86 310Z"],["#f4c20d","M504 300L514 290L524 300L514 310Z"],["#ffffff","M230.4 347V340.5L245.3 336.8V288L211.7 228.6Q209.2 224.2 206.9 222Q204.6 219.9 201.1 219.1Q197.6 218.3 191.4 217.9V211.5H264.2V217.9Q252.3 218.8 248.4 222Q244.5 225.2 248 231.4L270.5 275.7H271.2L291.4 237.2Q296.9 226.8 293.4 222.5Q289.8 218.2 275.2 217.9V211.5H328.5V217.9Q323 218.3 319.5 219.1Q316.1 219.9 313.6 221.8Q311.2 223.6 308.8 227.4Q306.4 231.1 302.9 237.4L275.7 288.2V336.8L290.4 340.5V347ZM331.9 392.8Q317.7 392.8 309.9 387.7Q302.2 382.6 302.2 374Q302.2 367.4 305.9 364Q309.6 360.6 314.9 360.6Q320.3 360.6 323.2 363.7Q326 366.8 327.7 371.5Q329.8 377.4 332.1 380.1Q334.4 382.8 337.6 382.8Q342.9 382.8 346.5 375.8Q350.2 368.8 350.2 354.6V221.3L335.4 217.9V211.5H395.5V217.9L380.6 221.3V319.7Q380.6 332.6 380.4 340.9Q380.1 349.1 379.5 354.3Q378.8 359.5 377.6 363Q376.4 366.6 374.5 370.1Q367.6 381.2 356 387Q344.4 392.8 331.9 392.8Z"]]};
 const hasLogo = me => ['yaakovjacobson','yaakovjacobsonjoineryrepairs','yaakovjacobsonjoineryrepairsassembly'].includes(String(me.business || me.name || '').toLowerCase().replace(/\band\b/g,'').replace(/[^a-z]/g,''));
@@ -1124,7 +1125,8 @@ function drawInvoice(v){
   text('', 0, 0);
   font(64,700); text('INVOICE', W-M, top, 'right');
   font(28); text('No. '+invNum(v.no), W-M, top+86, 'right'); text(longDate(v.date), W-M, top+124, 'right');
-  if (hasLogo(me)) { y += drawLogo(g, M, y, 253) + 64; para(me.name || me.business, M, 640, 34, 700); }
+  if (v.other && !v.logo) para(me.name, M, 640, 40, 700);
+  else if (hasLogo(me)) { y += drawLogo(g, M, y, 253) + 64; para(me.name || me.business, M, 640, 34, 700); }
   else { para(me.business || me.name, M, 640, 40, 700); if (me.business) para(me.name, M, 640); }
   for (const t of [twoLines(me.address), me.phone, me.email]) if (t) para(t, M, 640);
   y = Math.max(y, top+180) + 40; rule(y, '#14201c'); y += 30;
@@ -1138,7 +1140,7 @@ function drawInvoice(v){
   head();
   for (const x of v.lines) {
     font(26);
-    const item = wrapText(g, x.item ?? x.desc, 340), more = x.item !== undefined && x.desc ? wrapText(g, x.desc, 500) : [];
+    const item = wrapText(g, x.item ?? x.desc, v.other && !x.desc ? 840 : 340), more = x.item !== undefined && x.desc ? wrapText(g, x.desc, 500) : [];
     const h = Math.max(item.length, more.length)*34+22;
     if (y+h > H_-M) { newPage(); head(); }
     font(26); item.forEach((l,i) => text(l, M+8, y+12+i*34));
@@ -1222,7 +1224,8 @@ function invPreview(v){
   if (drawn.key!==key) drawn = {key, html:drawInvoice(v).map((cv,i) => `<img alt="Invoice ${invNum(v.no)}, page ${i+1}" src="${cv.toDataURL('image/jpeg',.85)}">`).join('')};
   return `<div class="paper"><button type="button" class="preview" data-act="zoom" aria-label="Zoom in or out on the invoice">${drawn.html}</button></div>`;
 }
-const invoiceSection = () => ({title:'Invoices', cols:[['No.',.6],['Date',1],['Customer',2],['Total',1,'r'],['Left to pay',1,'r']], rows:invList().reverse().map(v => [invNum(v.no), dShort(v.date), labelOf(v), P(invTotal(v)), P(Math.max(invDue(v),0))])});
+const invoiceSection = () => ({title:'Invoices', cols:[['No.',.6],['Date',1],['Customer',2],['Total',1,'r'],['Left to pay',1,'r']], rows:invList().filter(v => !v.other).reverse().map(v => [invNum(v.no), dShort(v.date), labelOf(v), P(invTotal(v)), P(Math.max(invDue(v),0))])});
+const otherInvSection = () => ({...invoiceSection(), title:'Invoices without a job (not counted anywhere)', rows:invList().filter(v => v.other).reverse().map(v => [invNum(v.no), dShort(v.date), v.to, P(invTotal(v)), P(Math.max(invDue(v),0))])});
 
 const wrapText = (g, t, width) => {
   const out = [];
@@ -1339,7 +1342,26 @@ const buyRow = (i, pre) => `<div class="mat">${picker('cu'+i,'Who is it for?', p
 const myFields = me => field('my_name','Your name',me.name,'autocomplete="name"') + field('my_business','Business name (if you use one)',me.business,'autocomplete="off"') + '<p class="small muted" style="margin:0">Your logo prints while this reads Yaakov Jacobson, Joinery &amp; Repairs.</p>'
   + area('my_address','Your address',me.address) + field('my_phone','Phone',me.phone,'type="tel" autocomplete="tel"') + field('my_email','Email (optional)',me.email,'type="email" autocomplete="email"')
   + area('my_pay','How to pay you (bank details, or cash)',me.pay);
+const otherLine = (i, x) => `<div class="mat">${field('oi'+i,'Item',x?.item||'','autocomplete="off" dir="auto"')}${field('od'+i,'Description (optional)',x?.desc||'','autocomplete="off" dir="auto"')}${money$('oa'+i,'Amount (£)',x?plain(x.amount):'')}</div>`;
 const SHEETS = {
+  otherInv(a){
+    const old = a.id ? S.invoices.get(a.id) : null;
+    if (a.id && !old) return head('Invoice removed');
+    const me = myDetails(), own = !me.name || !me.address;
+    a.n = Math.max(a.n||0, old?.lines.length || 1);
+    return form(old?'Change invoice':'Invoice without a job',
+      '<p class="small muted" style="margin:0">Not counted in your totals or in what anyone owes you.</p>'
+      + (own ? `<h3>Your details</h3><p class="small muted" style="margin:4px 0 0">Asked once. They go at the top of every invoice.</p>${myFields(me)}` : '')
+      + picker('customer','Who is it for?', old?.customer ? old : null)
+      + field('to','Name on the invoice, if different', old && old.to!==labelOf(old) ? old.to : '','autocomplete="off" dir="auto"') + area('iaddr','Their address (optional)',old?.address||'')
+      + field('iphone','Their phone (optional)',old?.phone||'','inputmode="tel" autocomplete="off"')
+      + field('iemail','Their email (optional)',old?.email||'','inputmode="email" autocomplete="off"')
+      + `<h3>What it is for</h3><div id="olines">${Array.from({length:a.n},(_,i)=>otherLine(i, old?.lines[i])).join('')}</div><button type="button" class="link" data-act="addoline">Add another line</button>`
+      + money$('opaid','Already paid (optional)', old?.paid ? plain(old.paid) : '')
+      + `<div class="row2">${field('no','Invoice number',invNum(old?.no ?? nextNo()),'inputmode="numeric" autocomplete="off"')}${field('date','Invoice date',old?.date ?? today(),'type="date"')}</div>`
+      + area('note','Note on the invoice (optional)',old?.note||'')
+      + tick('ologo','Put your logo on it', !!old?.logo), 'Save invoice');
+  },
   newCat(){ return form('New category', field('catname','Name','','autocomplete="off" dir="auto"'), 'Add'); },
   booking({id,on}){
     const b = S.bookings.get(id); if (!b) return head('Booking removed');
@@ -1523,6 +1545,7 @@ const SHEETS = {
       + (S.dl ? `<div class="actions" style="margin-top:10px"><button class="btn${S.share||sendRow(v)?'':' primary'}" data-act="invPdf">${S.share?'Download PDF':'Download PDF to send'}</button></div>` : '') + invPreview(v)
       + `<section class="card">${kv('Total',gbp(total))}${paid?kv('Already paid',gbp(paid)):''}${kv(total>paid?'Left to pay':'Paid in full', total>paid?gbp(total-paid):'✓')}</section>`
       + `<div class="actions"><button class="btn" data-act="invEdit">Change</button><button class="btn" data-cust="${esc(keyOf(v))}">Customer details</button></div>`
+      + (v.other ? '<p class="small muted" style="margin:-4px 0 12px">No job, so not counted in your totals or in what anyone owes you.</p>' : '')
       + '<div class="actions"><button class="btn" data-act="myDetails">My details on invoices</button></div>'
       + '<div class="actions"><button class="btn danger" data-del="invoices">Delete</button></div>';
   },
@@ -1709,6 +1732,16 @@ function afterDraw(){
   const jday = $('#jday'), jweek = $('#jweek');
   if (jday) { jday.addEventListener('input', () => { if (jday.value) jweek.value = saturday(jday.value); }); jweek.addEventListener('change', () => { jday.value = ''; }); }
   f.querySelectorAll('input[role=combobox]').forEach(wireCombo);
+  if (S.sheet.name==='otherInv') {
+    const pickBox = f.elements.customer, details = [['iaddr','address'],['iphone','phone'],['iemail','email']];
+    let last = who(f,'customer').key || '';
+    if (S.sheet.args.id) for (const [id] of details) f.elements[id].dataset.auto = f.elements[id].value;
+    pickBox.addEventListener('change', () => {
+      const w = who(f,'customer'); if (w.error || w.key===last) return; last = w.key;
+      const c = S.customers.get(w.cid);
+      for (const [id,k] of details) { const x = f.elements[id]; if (!x.value || x.value===x.dataset.auto) x.value = x.dataset.auto = c?.[k] || ''; }
+    });
+  }
   const sync = () => {
     f.querySelectorAll('.tagbox').forEach(box => box.hidden = box.previousElementSibling.previousElementSibling.value!=='+');
     const suk = $('#sukbox'); if (suk) suk.hidden = !($('#sukkos').checked || inSukkos($('#date').value));
@@ -1852,6 +1885,41 @@ function submit(f){
     if (f.elements.my_name) write('settings','invoice',me);
     const id = old?.id || uid(), from = {name:me.name, business:me.business, address:me.address, phone:me.phone, email:me.email, pay:me.pay};
     write('invoices', id, {id, no, date:v('date'), customer:old?.customer || p.name, cid:old?.cid || (S.customers.has(k)?k:''), to:v('to'), address:v('iaddr'), phone:v('iphone'), email:v('iemail'), note:v('note'), from, lines, ...(old?.emailed ? {emailed:old.emailed} : {})});
+    openSheet('invoice',{id}); return toast('Invoice '+invNum(no)+' saved.');
+  }
+  if (name==='otherInv') {
+    let me = myDetails();
+    if (f.elements.my_name) {
+      me = {...me, id:'invoice'};
+      for (const k of ['name','business','address','phone','email','pay']) me[k] = v('my_'+k);
+      if (!me.name) return fail('Enter your name.');
+      if (!me.address) return fail('Enter your address. An invoice needs it.');
+    }
+    const old = args.id ? S.invoices.get(args.id) : null;
+    const w = who(f,'customer'); if (w.error) return fail(w.error);
+    if (!w.name) return fail('Choose a customer, or type a name.');
+    const lines = [];
+    for (let i=0; i<(args.n||1); i++) {
+      const item = v('oi'+i), desc = v('od'+i), raw = v('oa'+i);
+      if (!item && !desc && !raw) continue;
+      const amount = toP(raw);
+      if (!item) return fail('Say what each line is for, in Item.');
+      if (!(amount>0)) return fail(`Enter the amount for ${item}.`);
+      lines.push({item, desc, amount});
+    }
+    if (!lines.length) return fail('Enter what it is for and the amount.');
+    const paid = v('opaid') ? toP(v('opaid')) : 0;
+    if (!(paid>=0)) return fail('Check the amount already paid.');
+    if (paid>sum(lines, x => x.amount)) return fail('Already paid is more than the total.');
+    const no = Number(v('no'));
+    if (!Number.isInteger(no) || no<1) return fail('The invoice number needs to be a whole number.');
+    if (list(S.invoices).some(x => x.no===no && x.id!==old?.id)) return fail(`You have already used number ${invNum(no)}.`);
+    if (!v('date')) return fail('Pick the invoice date.');
+    if (f.elements.my_name) write('settings','invoice',me);
+    settle(w);
+    const id = old?.id || uid(), from = {name:me.name, business:me.business, address:me.address, phone:me.phone, email:me.email, pay:me.pay};
+    const to = v('to') || (S.customers.has(w.cid) ? label(S.customers.get(w.cid)) : w.name);
+    write('invoices', id, {id, no, date:v('date'), other:true, logo:on('ologo'), customer:w.name, cid:w.cid, to, address:v('iaddr'), phone:v('iphone'), email:v('iemail'), note:v('note'), from, lines, paid, ...(old?.emailed ? {emailed:old.emailed} : {})});
     openSheet('invoice',{id}); return toast('Invoice '+invNum(no)+' saved.');
   }
   if (name==='invMail') {
@@ -2181,7 +2249,9 @@ function onClick(e){
   if (d.act==='skipOne') { const b = copy(S.bookings.get(S.sheet.args.id)); (b.skip ||= []).push(S.sheet.args.on || b.date); write('bookings', b.id, b); goBack(); return toast('Removed for that week.'); }
   if (d.act==='invJob') return openSheet('invoiceForm',{job:S.sheet.args.id});
   if (d.act==='invCust') return openSheet('invoiceForm',{key:S.sheet.args.key});
-  if (d.act==='invEdit') return openSheet('invoiceForm',{id:S.sheet.args.id});
+  if (d.act==='invEdit') return openSheet(S.invoices.get(S.sheet.args.id)?.other ? 'otherInv' : 'invoiceForm',{id:S.sheet.args.id});
+  if (d.act==='otherInv') return openSheet('otherInv');
+  if (d.act==='addoline') { const i = S.sheet.args.n; S.sheet.args.n = i+1; $('#olines').insertAdjacentHTML('beforeend', otherLine(i)); return $('#oi'+i).focus(); }
   if (d.act==='invMail') { S.mail?.ready().catch(() => {}); return openSheet('invMail',{id:S.sheet.args.id}); }
   if (d.act==='invPdf') { const v = S.invoices.get(S.sheet.args.id); return v && savePdf(v); }
   if (d.act==='invShare') { const v = S.invoices.get(S.sheet.args.id); return v && S.share && sharePdf(v); }
