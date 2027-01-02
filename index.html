@@ -2043,6 +2043,9 @@ function bankSheet(a){
   if (a.bad) top += ` <span class="bad">${a.bad} ${a.bad===1?one:one+'s'} could not be read.</span>`;
   if (todo.length) top += ' Money your starting figures already counted should be marked Not for the app.';
   top += '</p>';
+  /* who has just paid, each to thank if wanted. An undone payment drops off */
+  const thanks = cfg().thanks===false ? [] : (a.thank||[]).map((t,n) => ({...t, n})).filter(t => t.marks.every(m => seen.has(m)));
+  if (thanks.length) top += `<section class="card" id="bthanks"><h3 style="margin:0">Send a thank-you?</h3>${thanks.map(t => `<div class="kv" style="align-items:center"><span style="min-width:0;overflow-wrap:anywhere"><span dir="auto">${esc(labelOf(t))}</span><br><span class="small muted">Paid ${gbp(t.amount)}, ${dShort(t.date)}${t.sent?' · message opened':''}</span></span><button type="button" class="${t.sent?'link':'btn'}" style="flex:none;width:auto" data-act="bankThank" data-n="${t.n}">${t.sent?'Send again':'Thank them'}</button></div>`).join('')}</section>`;
   if (a.close && since(a.close.d)) top += `<section class="card"><div class="kv" style="border-top:0"><span>${a.feed ? 'Your bank balance' : 'Bank on the statement'}, ${dShort(a.close.d)}</span><b>${gbp(a.close.b)}</b></div><div class="kv"><span>Bank in the app now</span><b>${gbp(now)}</b></div><div class="kv sum"><span>Difference</span><b>${a.close.b===now ? '<span class="good">✓ matches</span>' : gbp(Math.abs(a.close.b-now))}</b></div></section>`;
   const part = (title, rs, open) => !rs.length ? '' : open ? `<h3>${title}</h3>${rs.map(line).join('')}` : `<details class="bankmore"><summary>${title}: ${rs.length}</summary>${rs.map(line).join('')}</details>`;
   const body = top + (todo.length ? part('To sort', todo, true) : '<p class="verdict">Nothing new to sort.</p>') + part('Already in the app', have, false) + part('Dealt with before', done, false) + '<p class="small muted" id="bcount" style="margin:12px 0 0"></p>';
@@ -2075,8 +2078,8 @@ function bankSave(f){
   }
   if (!picked.length) { f.querySelector('.err').textContent = 'Choose what at least one line is.'; return; }
   const state = S.settings.get('bank') || {}, seen = new Set(state.seen||[]), rules = {...(state.rules||{})};
-  const added = new Map(); let count = 0;
-  hush = true;   /* no thank-you box for a whole statement */
+  const added = new Map(), paid = new Map(); let count = 0;
+  hush = true;   /* no thank-you box popping up; the live feed lists who paid instead */
   picked.sort((a,b) => a.r.d.localeCompare(b.r.d));
   for (const p of picked) {
     const {r, k} = p, amount = Math.abs(r.a), date = r.d, note = payee(r.x);
@@ -2090,7 +2093,11 @@ function bankSave(f){
     }
     if (k==='have') for (const e of p.view.have||[]) { if (!e.how && e.ref) setHow(e.ref, 'bank'); }
     else if (k==='tobank') setHow(p.view.cash.ref, 'bank');
-    else if (k==='cust') receive(w, amount, date, note, null, 'bank');
+    else if (k==='cust') {
+      receive(w, amount, date, note, null, 'bank');
+      const t = paid.get(w.key) || {customer:w.name, cid:w.cid, amount:0, date, marks:[]};
+      t.amount += amount; t.date = date; t.marks.push(r.h); paid.set(w.key, t);
+    }
     else if (k==='other' || k==='stock' || k==='spend') { const id = uid(); write('money', id, {id, type:k==='other'?'in':'out', how:'bank', amount, date, note, category:k==='other'?'Money in':k==='stock'?'Tools and stock':p.cat}); }
     else if (k==='cashin' || k==='cashout') { const id = uid(); write('moves', id, {id, to:k==='cashin'?'bank':'cash', amount, date, note}); }
     else if (k==='mats') { const id = uid(); write('jobs', id, {id, kind:'mats', customer:w.name, cid:w.cid, what:'Materials', date, hours:0, price:amount, payments:[], log:[], note:'', sukkos:false, costs:[{id:uid(), date, supplier:note, what:'', amount, how:'bank'}]}); }
@@ -2102,9 +2109,15 @@ function bankSave(f){
     seen.add(r.h); if (r.k) seen.add(r.k);
   }
   write('settings', 'bank', {seen:[...seen], rules});
+  if (S.sheet.args.feed && paid.size) {
+    const again = new Set([...paid.values()].flatMap(t => t.marks));   /* saved, undone and saved again: list it once */
+    S.sheet.args.thank = [...paid.values(), ...(S.sheet.args.thank||[]).filter(t => !t.marks.some(m => again.has(m)))];
+  }
   drawSheet(); $('#sheet').scrollTop = 0;
   toast(count ? `Added ${count} from your ${S.sheet.args.feed ? 'bank' : 'statement'}.` : 'Saved.');
 }
+/* the message was opened from that list, so say so when they come back to it */
+document.addEventListener('click', e => { const t = S.sheet?.args?.entry; if (t && e.target.closest('a[data-thanks]')) t.sent = true; }, true);
 function pickStatement(){
   const input = document.createElement('input');
   input.type = 'file'; input.id = 'bankfile'; input.hidden = true;   /* no type filter: phones often grey out CSV files */
@@ -2716,6 +2729,7 @@ function onClick(e){
   if (d.act==='bankFile') return pickStatement();
   if (d.act==='feedNow') return feedNow();
   if (d.act==='feedSee') return feedOpen();
+  if (d.act==='bankThank') { const t = S.sheet.args.thank[+d.n]; return openSheet('thanks', {amount:t.amount, cid:t.cid, customer:t.customer, entry:t}); }
   if (d.act==='feedSetup') { feedFound = null; return openSheet('feedSetup'); }
   if (d.act==='feedCopy') return feedCopy();
   if (d.act==='feedOff') { closeSheet(); write('settings','bankfeed',{}); return toast('Disconnected. Cancel in Lunch Flow too if you no longer want it.'); }
