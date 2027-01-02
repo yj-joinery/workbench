@@ -141,6 +141,10 @@ button.kv{width:100%;background:none;border:0;border-top:1px solid var(--line);t
 .booked .more{display:block;padding:4px 0 4px 62px}
 .booked h3{font-size:.98rem;margin:10px 0 0}.booked h3 small{font-weight:500;color:var(--muted)}
 nav button{font-size:.95rem}
+.bankline{border-top:1px solid var(--line);padding:12px 0}
+.bankhead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.bankhead span{min-width:0;overflow-wrap:anywhere}.bankhead small{display:block;color:var(--muted)}.bankhead>b{white-space:nowrap}
+.bankraw{margin:4px 0 0;overflow-wrap:anywhere}
+.bankmore{margin-top:14px}.bankmore summary{font-weight:600;cursor:pointer;min-height:40px}
 </style>
 </head>
 <body>
@@ -458,10 +462,12 @@ let tt;
 function showToast(msg, undo){ const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${undo?'<button type="button" data-act="undo">Undo</button>':''}`; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, undo ? 10000 : 4500); }
 function toast(msg){ if (journal) note = msg; else showToast(msg); }
 /* a thank-you offered after money comes in; money moved between a deposit and a job cancels itself out */
+let hush = false;
 const THANKS = 'Thank you, I have received your payment of {amount}.';
 const OWING = '{owed} still to pay.';
 const moneyOn = (coll, doc) => !doc ? 0 : coll==='jobs' ? sum(doc.payments||[], p => p.amount) : doc.amount;
 function thank(done){
+  if (hush) { hush = false; return; }
   if (cfg().thanks===false) return;
   const mine = done.filter(e => e.coll==='jobs' || e.coll==='deposits');
   const had = new Set(mine.flatMap(e => !e.before ? [] : e.coll==='jobs' ? (e.before.payments||[]).map(p => p.id) : [e.id]));
@@ -689,7 +695,7 @@ function moneyCheck(){
     <table class="split check"><thead><tr><th></th><th>Should have</th>${same?'<th>Counted</th><th>Difference</th>':''}</tr></thead><tbody>${row('Bank','bank')}${row('Cash','cash')}${un.length ? `<tr><td>Not marked</td><td>${gbp(p.none)}</td>${same?'<td></td><td></td>':''}</tr>` : ''}
     <tr class="sum"><td>Total</td><td>${gbp(total)}</td>${same ? `<td>${gbp(counted.bank+counted.cash)}</td><td>${diff(counted.bank+counted.cash-total)}</td>` : ''}</tr></tbody></table>
     <p class="small muted">${!done ? 'Count your bank and cash to check they match.' : same ? 'Counted '+dShort(l.date)+'.' : `Last count ${dShort(l.date)}: bank ${said('bank')}, cash ${said('cash')}. Money has moved since.`}</p>
-    <button class="link" data-tab="totals">See how this adds up</button>
+    <div class="weeklinks" style="justify-content:flex-start"><button class="link" data-tab="totals">See how this adds up</button><button class="link" data-act="bankFile">Upload bank statement</button></div>
     <div class="actions" style="margin:8px 0 0"><button class="btn primary" data-act="count">Count my money</button><button class="btn" data-act="move">Move money</button></div></section>`;
 }
 /* The app begins on the "records start" date. Nothing older is shown, except money still owed
@@ -855,6 +861,7 @@ function moneyView(){
   const cats = [...new Set(rows.map(m => m.category))].map(c => { const its = rows.filter(m => m.category===c); return [c, sum(its, m => m.amount), its.length]; }).sort((a,b) => b[1]-a[1]);
   const arrow = (act, sign, label, off) => all ? '' : `<button class="arrow" data-act="${act}" aria-label="${label}" ${off?'disabled':''}>${sign}</button>`;
   return `<div class="actions"><button class="btn primary" data-act="out">Add spending</button></div>
+  <div class="actions"><button class="btn" data-act="bankFile">Upload bank statement</button></div>
   <div class="weeknav" style="margin:12px 0">${arrow('monthBack','‹','Month before',ym<=first)}<div style="flex:1;text-align:center"><h2>${all?'All time':mName(ym)}</h2><button type="button" class="link" data-act="monthAll">${all?'Show one month':'Show all time'}</button></div>${arrow('monthOn','›','Month after',ym>=last)}</div>
   <section class="card"><h2><span>Spent</span><span>${gbp(total)}</span></h2>
   <p class="small muted" style="margin:6px 0 8px">Cash ${gbp(by('cash'))} · Bank ${gbp(by('bank'))}</p>
@@ -1733,9 +1740,10 @@ const SHEETS = {
   }
 };
 
+SHEETS.bank = bankSheet;
 function drawSheet(){ $('#sheet').innerHTML = SHEETS[S.sheet.name](S.sheet.args); afterDraw(); }
 // screens you can come back to; a filled-in form is not one of them
-const HUBS = ['job','day','cust','merge','booking','quote','buyItem','invoice','unmarked','settings','count'];
+const HUBS = ['bank','job','day','cust','merge','booking','quote','buyItem','invoice','unmarked','settings','count'];
 const sameScreen = (a,b) => a.name===b.name && ['id','key','date'].every(k => a.args[k]===b.args[k]);
 function stillThere({name,args}){
   const coll = {job:'jobs', booking:'bookings', quote:'quotes', buyItem:'tobuy', invoice:'invoices'}[name];
@@ -1783,6 +1791,7 @@ function afterDraw(){
     });
   }
   const sync = () => {
+    if (S.sheet?.name==='bank') return bankSync(f);
     f.querySelectorAll('.tagbox').forEach(box => box.hidden = box.previousElementSibling.previousElementSibling.value!=='+');
     const suk = $('#sukbox'); if (suk) suk.hidden = !($('#sukkos').checked || inSukkos($('#date').value));
     const split = $('#splitbox'); if (split) split.hidden = !f.querySelector('input[name=paidhow][value=split]').checked;
@@ -1838,8 +1847,262 @@ function afterDraw(){
   sync();
 }
 
+/* ---------- bank statement upload ---------- */
+/* Reads a statement downloaded from online banking (CSV), and asks what each line was. Nothing is added until Save. */
+const cellText = s => String(s ?? '').trim().replace(/^["']+|["']+$/g,'').replace(/\s+/g,' ').trim();
+function csvLine(line){
+  const out = []; let cell = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) { if (ch==='"') { if (line[i+1]==='"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+    else if (ch==='"' && !cell.trim()) { q = true; cell = ''; }
+    else if (ch===',') { out.push(cell); cell = ''; }
+    else cell += ch;
+  }
+  if (q) return line.split(',');   /* a quote that was never closed */
+  out.push(cell); return out;
+}
+const MONTHS = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+function bankDate(t){
+  let m, y, mo, d;
+  if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) [y,mo,d] = [+m[1],+m[2],+m[3]];
+  else if ((m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4}|\d{2})$/))) [d,mo,y] = [+m[1],+m[2],+m[3]];
+  else if ((m = t.match(/^(\d{1,2})[ -]([A-Za-z]{3})[A-Za-z]*[ -](\d{4}|\d{2})$/))) [d,mo,y] = [+m[1],MONTHS.indexOf(m[2].toLowerCase())+1,+m[3]];
+  else return '';
+  if (y<100) y += 2000;
+  return mo>=1 && mo<=12 && d>=1 && d<=31 ? y+'-'+pad(mo)+'-'+pad(d) : '';
+}
+function bankMoney(t){
+  let s = String(t ?? '').replace(/GBP|[£,\s]/g,'');
+  if (!s || s==='-') return null;
+  const neg = /^\(.*\)$/.test(s); s = s.replace(/[()]/g,'');
+  const n = Number(s); return Number.isFinite(n) ? Math.round(n*100)*(neg?-1:1) : null;
+}
+const bankHash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h>>>0).toString(36); };
+const trimEnd = a => { let n = a.length; while (n && !a[n-1]) n--; return a.slice(0,n); };
+function bankParse(text){
+  const lines = String(text).replace(/^\uFEFF/,'').split(/\r\n|\r|\n/).filter(l => l.trim());
+  let head = -1, col = null, width = 0;
+  for (let i = 0; i < Math.min(lines.length, 20) && head<0; i++) {
+    const c = csvLine(lines[i]).map(x => cellText(x).toLowerCase().replace(/ *\(.*\)/,'')), f = re => c.findIndex(x => re.test(x));
+    const got = {date:f(/^(transaction )?date$/), type:f(/^(transaction )?type$/), desc:f(/description|narrative|details/), value:f(/^(value|amount)$/), in:f(/paid in|money in|^credit/), out:f(/paid out|money out|^debit/), bal:f(/balance/), acc:f(/account (number|no)/)};
+    if (got.date>=0 && got.desc>=0 && (got.value>=0 || (got.in>=0 && got.out>=0))) { head = i; col = got; width = trimEnd(c).length; }
+  }
+  if (head<0) return {error:"That isn't a statement I can read. Choose the Excel or CSV download, with Date, Description and Value."};
+  const rows = [], times = new Map(), accounts = new Set(); let bad = 0;
+  for (const line of lines.slice(head+1)) {
+    let c = trimEnd(csvLine(line).map(cellText));
+    if (!c.length) continue;
+    /* a stray quote can swallow the boxes after it. Take the quotes out and split again */
+    if (c.length<width && /,\s*-?\d+\.\d\d\s*,/.test(c[col.desc]||'')) c = trimEnd(line.replace(/"/g,'').split(',').map(cellText));
+    if (c.length>width) { const extra = c.length-width; c = [...c.slice(0,col.desc), c.slice(col.desc, col.desc+extra+1).join(', '), ...c.slice(col.desc+extra+1)]; }
+    const d = bankDate(c[col.date]||'');
+    let a = null;
+    if (col.value>=0) a = bankMoney(c[col.value]);
+    else { const i = bankMoney(c[col.in]), o = bankMoney(c[col.out]); if (i!==null || o!==null) a = Math.abs(i||0) - Math.abs(o||0); }
+    if (!d || a===null) { bad++; continue; }
+    if (!a) continue;
+    const r = {d, a, t: col.type>=0 ? c[col.type]||'' : '', x: c[col.desc]||'', b: col.bal>=0 ? bankMoney(c[col.bal]) : null};
+    const mark = [r.d, r.a, r.x, r.b].join('|'), n = (times.get(mark)||0)+1; times.set(mark, n);
+    r.h = bankHash(mark)+(n>1?'.'+n:'');
+    if (col.acc>=0 && c[col.acc]) accounts.add(c[col.acc]);
+    rows.push(r);
+  }
+  if (!rows.length) return {error:'There are no payments in that file.'};
+  if (accounts.size>1) return {error:'That file has more than one account in it. Download one account at a time.'};
+  /* the balance after the latest line. Banks list newest first or oldest first, so work out which */
+  const first = rows[0], last = rows[rows.length-1];
+  let newestFirst = first.d >= last.d;
+  if (first.d===last.d && rows.length>1 && first.b!==null) newestFirst = !(rows[1].b - rows[1].a === first.b);
+  const latest = rows.reduce((m,r) => r.d>m ? r.d : m, ''), on = rows.filter(r => r.d===latest && r.b!==null);
+  const close = on.length ? {d:latest, b:(newestFirst ? on[0] : on[on.length-1]).b} : null;
+  return {rows, bad, close};
+}
+/* who the money was with, without the card number, dates and codes the bank adds */
+function payee(x){
+  const parts = String(x).split(',').map(s => s.trim()).filter(Boolean);
+  const code = p => /^(\d{4} )?\d{2}[A-Z]{3}(\d{2})?( [A-Z]{1,2})?$/i.test(p) || /^(FP|VIA)\b/i.test(p) || /^[\d\s\/:.*-]+$/.test(p);
+  return (parts.find(p => !code(p)) || String(x).trim()).replace(/^(\d{4} )?\d{2}[A-Z]{3}\d{2} (C )?/i,'').slice(0,60);
+}
+const payeeKey = x => payee(x).toLowerCase().replace(/[^a-z& ]+/g,' ').replace(/\s+/g,' ').trim();
+const daysApart = (a,b) => Math.abs(at(a)-at(b))/864e5;
+/* what is already in the app, on the bank side or the cash side */
+function bankKnown(test){
+  const out = [];
+  for (const e of ledger()) if (since(e.date) && test(e.how)) out.push({date:e.date, a:e.amount, how:e.how, type:e.type, name:e.name, ref:e.ref});
+  return out;
+}
+function knownText(e){
+  const what = {payment:'Payment from', deposit:'Deposit from', materials:'Materials for', otherIn:'Money in', spent:'Spent on', in:'Cash paid into bank', out:'Cash taken out'}[e.type];
+  return [what, ['otherIn','in','out'].includes(e.type) ? '' : e.name].filter(Boolean).join(' ')+', '+dShort(e.date);
+}
+const surname = n => String(n||'').toLowerCase().replace(/\(.*\)/,'').replace(/[^a-z]+/g,' ').trim().split(' ').pop();
+const onLine = (x, name) => { const n = surname(name); return n.length>2 && (' '+String(x).toLowerCase().replace(/[^a-z]+/g,' ')+' ').includes(' '+n+' '); };
+/* one entry in the app can only answer for one line on the statement. Ones with the customer's name on are
+   paired first, and a payment naming one customer is never taken to be another's */
+function bankMatch(rows, seen, names){
+  const known = bankKnown(h => h!=='cash');
+  for (const m of list(S.moves)) if (since(m.date)) known.push({date:m.date, a:m.to==='bank'?m.amount:-m.amount, how:'bank', type:m.to==='bank'?'in':'out', name:'', ref:null});
+  const used = new Set(), found = new Map();
+  const order = rows.map((r,i) => i).sort((a,b) => (seen.has(rows[b].h)-seen.has(rows[a].h)) || rows[a].d.localeCompare(rows[b].d));
+  const theirs = e => e.type==='payment' || e.type==='deposit';
+  const may = (r, e, named) => named ? theirs(e) && onLine(r.x, e.name) : !(r.a>0 && theirs(e) && !onLine(r.x, e.name) && names.some(n => onLine(r.x, n)));
+  const single = named => { for (const i of order) {
+    if (found.has(i)) continue;
+    const r = rows[i]; let best = -1;
+    known.forEach((e,k) => { if (!used.has(k) && e.a===r.a && daysApart(e.date,r.d)<=4 && may(r,e,named) && (best<0 || daysApart(e.date,r.d)<daysApart(known[best].date,r.d))) best = k; });
+    if (best>=0) { used.add(best); found.set(i, [known[best]]); }
+  } };
+  /* one line can be several entries: a payment shared over jobs, or one receipt for several things */
+  const shared = named => { for (const i of order) {
+    if (found.has(i)) continue;
+    const r = rows[i], groups = new Map();
+    known.forEach((e,k) => {
+      if (used.has(k) || !e.ref || (e.a>0)!==(r.a>0) || daysApart(e.date,r.d)>4 || !may(r,e,named)) return;
+      const g = e.date+'|'+(r.a>0 ? e.name : ''); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(k);
+    });
+    const hit = [...groups.values()].find(g => g.length>1 && sum(g, k => known[k].a)===r.a);
+    if (hit) { hit.forEach(k => used.add(k)); found.set(i, hit.map(k => known[k])); }
+  } };
+  single(true); shared(true); single(false); shared(false);
+  return {found, spare: known.filter((e,k) => !used.has(k))};
+}
+const BANK_IN = [['cust','Payment from a customer'],['other','Other money in'],['cashin','Cash I paid into the bank'],['skip','Not for the app']];
+const BANK_OUT = [['stock','Overheads'],['mats','Materials for a customer'],['spend','Personal spending'],['cashout','Cash I took out'],['skip','Not for the app']];
+const bankLabel = k => [...BANK_IN, ...BANK_OUT].find(x => x[0]===k)?.[1] || '';
+function bankGuess(r, rules, folk){
+  const inn = r.a>0, rule = rules[(inn?'+':'-')+payeeKey(r.x)];
+  /* a shop can be either overheads or a customer's materials, so those are only suggested */
+  if (rule && (rule.k==='stock' || rule.k==='mats')) return {why:'Last time this was: '+bankLabel(rule.k)};
+  if (rule) return {k:rule.k, cat:rule.cat, who:rule.who, why:'Filled in the same as last time'};
+  if (!inn && (/cash ?(withdrawal|machine|point)|\batm\b/i.test(r.x) || /^c\/l$/i.test(r.t))) return {k:'cashout'};
+  if (inn && /cash (deposit|paid in)|paid in at/i.test(r.x)) return {k:'cashin'};
+  if (inn) {
+    const named = folk.filter(p => onLine(r.x, p.name));
+    if (named.length===1) return {k:'cust', who:named[0].key, why:'Their name is on it'};
+    const owe = folk.filter(p => p.due===r.a);
+    if (!named.length && owe.length===1) return {why:label(owe[0])+' owes exactly this'};
+  }
+  return {};
+}
+let bankView = new Map();
+function bankSheet(a){
+  const state = S.settings.get('bank') || {}, seen = new Set(state.seen||[]), rules = state.rules || {};
+  const rows = a.rows.map((r,i) => ({...r, i})).filter(r => since(r.d)), early = a.rows.length-rows.length;
+  const folk = [...people().values()].map(p => ({...p, due:dueOf(p.key)})).sort((x,y) => (y.due>0)-(x.due>0) || x.name.localeCompare(y.name));
+  const {found, spare} = bankMatch(a.rows, seen, folk.map(p => p.name)), cash = bankKnown(h => h==='cash'), cashUsed = new Set(), spareUsed = new Set();
+  bankView = new Map();
+  const todo = [], have = [], done = [];
+  for (const r of [...rows].sort((x,y) => x.d.localeCompare(y.d))) {
+    const m = found.get(r.i), v = {have:m||null};
+    bankView.set(r.i, v);
+    if (seen.has(r.h)) { done.push(r); continue; }
+    if (m) { v.guess = {k:'have', why:m.map(knownText).join(' and ')}; have.push(r); continue; }
+    const near = (list, taken) => list.findIndex((e,n) => !taken.has(n) && e.a===r.a && daysApart(e.date,r.d)<=4);
+    const other = near(spare, spareUsed), k = near(cash, cashUsed);
+    /* the same amount is in the app under another name, or as cash: ask, and fill nothing in */
+    if (other>=0) { spareUsed.add(other); v.have = [spare[other]]; v.guess = {why:'Check: '+gbp(Math.abs(r.a))+' is already in the app ('+knownText(spare[other])+')'}; }
+    else if (k>=0) { cashUsed.add(k); v.cash = cash[k]; v.guess = {why:'Check: you have '+gbp(Math.abs(r.a))+' marked as cash ('+knownText(cash[k])+')'}; }
+    else v.guess = bankGuess(r, rules, folk);
+    todo.push(r);
+  }
+  const opt = (value, text, sel) => `<option value="${esc(value)}" ${value===sel?'selected':''}>${esc(text)}</option>`;
+  const line = r => {
+    const v = bankView.get(r.i), g = v.guess || {}, i = r.i, name = payee(r.x);
+    const choices = [['', seen.has(r.h)?'Leave as it is':'Choose…'], ...(v.have?[['have','Already in the app']]:[]), ...(v.cash?[['tobank','Same one, it went to the bank']]:[]), ...(r.a>0?BANK_IN:BANK_OUT)];
+    return `<div class="bankline" data-bank="${i}"><div class="bankhead"><span><b dir="auto">${esc(name)}</b><small>${esc(dShort(r.d))}</small></span><b class="${r.a>0?'good':''}">${r.a>0?'+':'−'}${gbp(Math.abs(r.a))}</b></div>`
+      + (r.x!==name ? `<p class="small muted bankraw" dir="auto">${esc(r.x.slice(0,110))}</p>` : '')
+      + (g.why ? `<p class="small muted bankraw" dir="auto">${esc(g.why)}</p>` : '')
+      + `<label class="f" for="bk${i}">What is it?<select id="bk${i}" name="bk${i}">${choices.map(([k,t]) => opt(k,t,g.k||'')).join('')}</select></label>`
+      + `<div id="bw${i}box" hidden><label class="f" for="bw${i}">Which customer?<select id="bw${i}" name="bw${i}">${opt('','Choose…',g.who||'')}${folk.map(p => opt(p.key, label(p)+(p.due?' · owes '+gbp(p.due):''), g.who||'')).join('')}${opt('+new','Someone new…','')}</select></label><p class="small muted bankraw" id="bh${i}"></p></div>`
+      + `<div id="bn${i}box" hidden>${field('bn'+i,'Their name','','autocomplete="off" dir="auto"')}</div>`
+      + (r.a<0 ? `<div id="bc${i}box" hidden><label class="f" for="bc${i}">Which category?<select id="bc${i}" name="bc${i}">${opt('','Choose…',g.cat||'')}${myCats().map(c => opt(c, catName(c), g.cat||'')).join('')}</select></label></div>` : '')
+      + '</div>';
+  };
+  const dates = rows.map(r => r.d).sort(), now = pots().bank;
+  let top = `<p class="small muted" style="margin:0">${rows.length} ${rows.length===1?'line':'lines'}, ${dShort(dates[0])} to ${dShort(dates[dates.length-1])}.${early?' '+early+' from before your records start left out.':''}${a.bad?` <span class="bad">${a.bad} ${a.bad===1?'line':'lines'} could not be read.</span>`:''} Money your starting figures already counted should be marked Not for the app.</p>`;
+  if (a.close && since(a.close.d)) top += `<section class="card"><div class="kv" style="border-top:0"><span>Bank on the statement, ${dShort(a.close.d)}</span><b>${gbp(a.close.b)}</b></div><div class="kv"><span>Bank in the app now</span><b>${gbp(now)}</b></div><div class="kv sum"><span>Difference</span><b>${a.close.b===now ? '<span class="good">✓ matches</span>' : gbp(Math.abs(a.close.b-now))}</b></div></section>`;
+  const part = (title, rs, open) => !rs.length ? '' : open ? `<h3>${title}</h3>${rs.map(line).join('')}` : `<details class="bankmore"><summary>${title}: ${rs.length}</summary>${rs.map(line).join('')}</details>`;
+  const body = top + (todo.length ? part('To sort', todo, true) : '<p class="verdict">Nothing new to sort.</p>') + part('Already in the app', have, false) + part('Dealt with before', done, false) + '<p class="small muted" id="bcount" style="margin:12px 0 0"></p>';
+  return rows.length ? form('Bank statement', body) : head('Bank statement') + '<p>Everything on this statement is from before your records start.</p>';
+}
+function bankSync(f){
+  let ready = 0, left = 0;
+  f.querySelectorAll('[data-bank]').forEach(row => {
+    const i = row.dataset.bank, k = f.elements['bk'+i].value, who = f.elements['bw'+i].value;
+    const person = k==='cust' || k==='mats';
+    $('#bw'+i+'box').hidden = !person;
+    $('#bn'+i+'box').hidden = !(person && who==='+new');
+    if ($('#bc'+i+'box')) $('#bc'+i+'box').hidden = k!=='spend';
+    $('#bh'+i).textContent = k==='cust' && who && who!=='+new' && !dueOf(who) ? 'Nothing owed, so this is kept as a deposit.' : '';
+    if (k) ready++; else if (!row.closest('details')) left++;
+  });
+  const c = $('#bcount'); if (c) c.textContent = `Save keeps the ${ready} you have chosen.${left?' '+left+' not chosen yet will be asked again next time.':''}`;
+}
+function bankSave(f){
+  const {rows} = S.sheet.args, v = k => f.elements[k]?.value.trim() ?? '', picked = [];
+  const fail = (r, m) => { f.querySelector('.err').textContent = payee(r.x)+', '+dShort(r.d)+': '+m; f.elements['bk'+r.i].scrollIntoView({block:'center'}); };
+  for (const [i] of bankView) {
+    const r = {...rows[i], i}, k = v('bk'+i); if (!k) continue;
+    const p = {r, k, who:v('bw'+i), name:v('bn'+i), cat:v('bc'+i), view:bankView.get(i)};
+    if ((k==='cust' || k==='mats') && !p.who) return fail(r, 'choose the customer.');
+    if ((k==='cust' || k==='mats') && p.who==='+new' && !p.name) return fail(r, 'type their name.');
+    if (k==='spend' && !p.cat) return fail(r, 'choose a category.');
+    picked.push(p);
+  }
+  if (!picked.length) { f.querySelector('.err').textContent = 'Choose what at least one line is.'; return; }
+  const state = S.settings.get('bank') || {}, seen = new Set(state.seen||[]), rules = {...(state.rules||{})};
+  const added = new Map(); let count = 0;
+  hush = true;   /* no thank-you box for a whole statement */
+  picked.sort((a,b) => a.r.d.localeCompare(b.r.d));
+  for (const p of picked) {
+    const {r, k} = p, amount = Math.abs(r.a), date = r.d, note = payee(r.x);
+    let w = null;
+    if (k==='cust' || k==='mats') {
+      if (p.who==='+new') {
+        const t = nameKey(p.name), same = [...people().values()].find(x => nameKey(x.name)===t);
+        w = added.get(t) || (same ? {key:same.key, name:same.name, cid:S.customers.has(same.key)?same.key:''} : {key:'n:'+t, name:p.name, cid:''});
+        added.set(t, w);
+      } else { const x = people().get(p.who); if (!x) continue; w = {key:x.key, name:x.name, cid:S.customers.has(x.key)?x.key:''}; }
+    }
+    if (k==='have') for (const e of p.view.have||[]) { if (!e.how && e.ref) setHow(e.ref, 'bank'); }
+    else if (k==='tobank') setHow(p.view.cash.ref, 'bank');
+    else if (k==='cust') receive(w, amount, date, note, null, 'bank');
+    else if (k==='other' || k==='stock' || k==='spend') { const id = uid(); write('money', id, {id, type:k==='other'?'in':'out', how:'bank', amount, date, note, category:k==='other'?'Money in':k==='stock'?'Tools and stock':p.cat}); }
+    else if (k==='cashin' || k==='cashout') { const id = uid(); write('moves', id, {id, to:k==='cashin'?'bank':'cash', amount, date, note}); }
+    else if (k==='mats') { const id = uid(); write('jobs', id, {id, kind:'mats', customer:w.name, cid:w.cid, what:'Materials', date, hours:0, price:amount, payments:[], log:[], note:'', sukkos:false, costs:[{id:uid(), date, supplier:note, what:'', amount, how:'bank'}]}); }
+    if (k!=='have' && k!=='tobank') {
+      if (k!=='skip') count++;
+      const key = payeeKey(r.x);
+      if (key) rules[(r.a>0?'+':'-')+key] = {k, ...(k==='spend'?{cat:p.cat}:{}), ...(k==='cust'?{who:w.key}:{})};
+    }
+    seen.add(r.h);
+  }
+  write('settings', 'bank', {seen:[...seen], rules});
+  drawSheet(); $('#sheet').scrollTop = 0;
+  toast(count ? `Added ${count} from your statement.` : 'Saved.');
+}
+function pickStatement(){
+  const input = document.createElement('input');
+  input.type = 'file'; input.id = 'bankfile'; input.hidden = true;   /* no type filter: phones often grey out CSV files */
+  $('#bankfile')?.remove(); document.body.append(input);
+  input.addEventListener('change', async () => {
+    const file = input.files[0]; input.remove(); if (!file) return;
+    if (file.size > 3e6) return showToast('That file is too big to be a statement. Choose the CSV download.');
+    const text = await file.text();
+    if (text.startsWith('%PDF')) return showToast("That's a PDF. Choose the Excel or CSV download instead.");
+    if (text.startsWith('PK')) return showToast("That's an Excel workbook. Choose the CSV download instead.");
+    const got = bankParse(text);
+    if (got.error) return showToast(got.error);
+    if (!isReady()) return showToast('Still loading your records.');
+    closeSheet(); openSheet('bank', got);
+  });
+  input.click();
+}
+
 /* ---------- save handlers ---------- */
 function submit(f){
+  if (S.sheet.name==='bank') return bankSave(f);
   const {name,args} = S.sheet, v = k => f.elements[k]?.value.trim() ?? '', on = k => !!f.elements[k]?.checked;
   const fail = m => { f.querySelector('.err').textContent = m; };
   const need = (k,label) => { const p = toP(v(k)); if (!(p>0)) { fail(`Enter ${label} as a number above zero.`); return null; } return p; };
@@ -2259,6 +2522,7 @@ function onClick(e){
   if (d.act==='openCat') { S.cat = d.cat; return openPage('cat'); }
   if (d.act==='addToCat') return openSheet('out',{cat:S.cat});
   if (d.act==='spendList') return openPage('spending');
+  if (d.act==='bankFile') return pickStatement();
   if (d.act==='matList') return openPage('materials');
   if (d.act==='stockList') return openPage('stock');
   if (d.act==='pageBack') return leavePage();
