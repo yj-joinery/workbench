@@ -2219,7 +2219,7 @@ function feedPickUp(){
   const got = feedBoxed();
   if (got.accountId===feedCfg().account && Array.isArray(got.transactions)) feedTake(got, got.from, feedBox().checked);
 }
-const feedKeepSays = e => !e || e==='noaccount' ? 'Your script is the older one. Copy it again from Change the connection, paste it over the old one, then Deploy, Manage deployments, the pencil, New version.'
+const feedKeepSays = e => !e || e==='noaccount' ? 'Your script is the older one. Copy it again from Change the connection, paste it over the old one and save, press Run with allow chosen, then Deploy, Manage deployments, the pencil, New version.'
   : /permission|authori[sz]/i.test(e) ? 'Google wants your permission first. In the script, choose allow next to Run, press Run, and allow it.'
   : /^records /.test(e) ? "Your database turned the script down ("+e.slice(8)+').' : feedWhy(e);
 /* when the script has gone quiet, ask it to start (or carry on) checking by itself */
@@ -2300,7 +2300,7 @@ function feedSetupSheet(){
     + step('4. Switch it on', "Press Deploy, then New deployment. For the type choose Web app. Execute as: Me. Who has access: Anyone. Press Deploy, then allow it, including running when you aren't there (that's the hourly check). Google warns that it hasn't checked this app, because you made it yourself: press Advanced, then the Go to link. It says unsafe, but it is your own script.")
     + step('5. Connect', 'Copy the Web app address it gives you, and paste it here.')
     + '<p class="small muted" style="margin:0 0 8px">The script then stays signed in to your Workbench so it can check by itself. Don\'t share it.</p>'
-    + (feedCfg().url ? '<p class="small muted" style="margin:0 0 8px">Replacing an older script: paste the new one over it, save, then Deploy, Manage deployments, the pencil, Version: New version, Deploy. The address stays the same.</p>' : '')
+    + (feedCfg().url ? '<p class="small muted" style="margin:0 0 8px">Replacing an older script: paste the new one over it and save. Choose allow next to Run, press Run once and give permission. Then Deploy, Manage deployments, the pencil, Version: New version, Deploy. The address stays the same.</p>' : '')
     + field('feedurl','Web app address', feedFound?.url || feedCfg().url || '', 'inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"')
     + (found ? `<label class="f" for="feedacc">Which account are you paid into?<select id="feedacc" name="feedacc">${found.map(a => `<option value="${esc(String(a.id))}">${esc(feedName(a))}</option>`).join('')}</select></label>` : ''),
     found ? 'Use this account' : 'Connect');
