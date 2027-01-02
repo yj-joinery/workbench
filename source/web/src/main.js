@@ -5,6 +5,7 @@ import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager
 import { makeDb, readBackup } from './adapter.js';
 import * as folder from './folder.js';
 import { makeMail } from './mail.js';
+import BANK_SCRIPT from './bankscript.gs';
 
 const COLLS = __COLLS__;
 const $ = s => document.querySelector(s);
@@ -140,6 +141,23 @@ const share = canSend ? {
 /* sending from Gmail is on only once a Google client ID has been set up */
 const mail = makeMail(window.GMAIL_CLIENT_ID);
 
+/* ---------- the bank link ---------- */
+/* The user's own Google script holds the Lunch Flow key. The sign-in token only ever goes to a script.google.com address. */
+const SCRIPT_URL = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+\/|macros\/)s\/[\w-]+\/exec$/;
+const bankfeed = {
+  script: () => BANK_SCRIPT.replace('__OWNER__', () => JSON.stringify(user.email)).replace('__APPKEY__', () => JSON.stringify(config.apiKey)),
+  valid: url => SCRIPT_URL.test(url),
+  async ask(url, what) {
+    if (!SCRIPT_URL.test(url)) throw new Error('address');
+    try {
+      const token = await user.getIdToken();
+      /* sent as plain text: Google scripts don't answer the browser's advance check that a JSON type would set off */
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...what, token }), signal: AbortSignal.timeout(45000) });
+      return await r.json();
+    } catch (e) { console.warn(e); throw new Error(navigator.onLine ? 'unreachable' : 'offline'); }
+  }
+};
+
 /* ---------- account and backups (shown under Settings) ---------- */
 const account = {
   html: () => `<div id="folderbox">${folderPart()}</div><h3 style="margin-top:20px">Backup and sign-in</h3>
@@ -244,14 +262,14 @@ function keepUpToDate() {
     if (!hadOne) return;
     if (!touched) location.reload(); else say('A newer version is ready. Close the app and open it again.');
   });
-  sw.register('sw.js').then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {});
+  sw.register('sw.js').then(r => document.addEventListener('visibilitychange', () => { if (!document.hidden) r?.update().catch(() => {}); })).catch(() => {});
 }
 
 /* ---------- start ---------- */
 const trustKey = () => `jobbook-synced:${config.projectId}:${user?.uid}`;
 const trusted = () => { try { return localStorage.getItem(trustKey()) === '1'; } catch { return false; } };
 
-const things = { db: () => dbReady, downloads: () => downloads, share: () => share, account: () => account, mail: () => mail };
+const things = { db: () => dbReady, downloads: () => downloads, share: () => share, account: () => account, mail: () => mail, bankfeed: () => bankfeed };
 /* where you were in the app, kept so that a reload (or the phone restarting the app) puts you back there */
 const PLACE = 'wb-place', BACK_WITHIN = 30 * 60000;
 let whereNow = null, forget = false;

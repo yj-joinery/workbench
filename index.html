@@ -141,6 +141,7 @@ nav button{font-size:.95rem}
 .bankline{border-top:1px solid var(--line);padding:12px 0}
 .bankhead{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.bankhead span{min-width:0;overflow-wrap:anywhere}.bankhead small{display:block;color:var(--muted)}.bankhead>b{white-space:nowrap}
 .bankraw{margin:4px 0 0;overflow-wrap:anywhere}
+#feedscript{width:100%;font:12px/1.4 ui-monospace,monospace;white-space:pre;overflow:auto}
 .bankmore{margin-top:14px}.bankmore summary{font-weight:600;cursor:pointer;min-height:40px}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -680,7 +681,7 @@ function home(){
   const days = [0,1,2,3,4,5,6].map(i => { const d = shift(sun,i); return {d, i, p: period(x => x === d), rows: diaryDay(d)}; })
     .filter(x => since(x.d));
   const waiting = list(S.jobs).filter(j => !priced(j)).length;
-  return homeBookings() + `<section class="card week"><div class="weeknav"><button class="arrow" data-week="-1" aria-label="Week before" ${S.week<=first?'disabled':''}>‹</button><div><div class="heb" dir="auto">${esc(name)}</div><div class="muted">${dShort(since(sun)?sun:start)} to ${dShort(sat)}${sat.slice(0,4)===t.slice(0,4)?'':' '+sat.slice(0,4)}</div><div class="weeklinks"><button class="link" data-act="jump">Go to date</button>${S.week!==Math.max(0,first)?'<button class="link" data-act="thisWeek">This week</button>':''}</div></div><button class="arrow" data-week="1" aria-label="Week after">›</button></div>
+  return feedCard() + homeBookings() + `<section class="card week"><div class="weeknav"><button class="arrow" data-week="-1" aria-label="Week before" ${S.week<=first?'disabled':''}>‹</button><div><div class="heb" dir="auto">${esc(name)}</div><div class="muted">${dShort(since(sun)?sun:start)} to ${dShort(sat)}${sat.slice(0,4)===t.slice(0,4)?'':' '+sat.slice(0,4)}</div><div class="weeklinks"><button class="link" data-act="jump">Go to date</button>${S.week!==Math.max(0,first)?'<button class="link" data-act="thisWeek">This week</button>':''}</div></div><button class="arrow" data-week="1" aria-label="Week after">›</button></div>
     <div class="figs"><div><b>${gbp(w.earned)}</b><span>earned in the week</span></div><div><b>${hrs(w.hours)}</b><span>worked${w.unpaid?', '+hrs(w.unpaid)+' unpaid':''}${w.bigHours?', + '+hrs(w.bigHours)+' big job':''}</span></div><div><b>${w.rate==null?'–':gbp(w.rate)}</b><span>an hour</span></div></div>
     ${days.map(({d,p,rows}) => `<button class="dayhead${d===t?' today':''}${d===S.picked?' picked':''}" data-day="${d}"><span>${dayName(d)} <small>${dShort(d)}</small></span><span>${p.hours||p.bigHours||p.earned?[p.hours?hrs(p.hours):'', p.bigHours?'+'+hrs(p.bigHours):'', gbp(p.earned)].filter(Boolean).join(' · '):'<small>nothing yet</small>'}</span></button>${rows}`).join('')}
     <div class="small muted" style="padding-top:10px;border-top:1px solid var(--line)">${esc(mName(monthOf).split(' ')[0])} so far: ${gbp(m.earned)}, ${hrs(m.hours)}${m.bigHours?' + '+hrs(m.bigHours)+' big job':''}${m.rate==null?'':', '+gbp(m.rate)+' an hour'}</div><button class="link" data-dl="week">Download this week</button></section>
@@ -701,7 +702,7 @@ function moneyCheck(){
     <table class="split check"><thead><tr><th></th><th>Should have</th>${same?'<th>Counted</th><th>Difference</th>':''}</tr></thead><tbody>${row('Bank','bank')}${row('Cash','cash')}${un.length ? `<tr><td>Not marked</td><td>${gbp(p.none)}</td>${same?'<td></td><td></td>':''}</tr>` : ''}
     <tr class="sum"><td>Total</td><td>${gbp(total)}</td>${same ? `<td>${gbp(counted.bank+counted.cash)}</td><td>${diff(counted.bank+counted.cash-total)}</td>` : ''}</tr></tbody></table>
     <p class="small muted">${!done ? 'Count your bank and cash to check they match.' : same ? 'Counted '+dShort(l.date)+'.' : `Last count ${dShort(l.date)}: bank ${said('bank')}, cash ${said('cash')}. Money has moved since.`}</p>
-    <div class="weeklinks" style="justify-content:flex-start"><button class="link" data-tab="totals">See how this adds up</button><button class="link" data-act="bankFile">Upload bank statement</button></div>
+    <div class="weeklinks" style="justify-content:flex-start"><button class="link" data-tab="totals">See how this adds up</button>${feedLink('link')}</div>
     <div class="actions" style="margin:8px 0 0"><button class="btn primary" data-act="count">Count my money</button><button class="btn" data-act="move">Move money</button></div></section>`;
 }
 /* The app begins on the "records start" date. Nothing older is shown, except money still owed
@@ -867,7 +868,7 @@ function moneyView(){
   const cats = [...new Set(rows.map(m => m.category))].map(c => { const its = rows.filter(m => m.category===c); return [c, sum(its, m => m.amount), its.length]; }).sort((a,b) => b[1]-a[1]);
   const arrow = (act, sign, label, off) => all ? '' : `<button class="arrow" data-act="${act}" aria-label="${label}" ${off?'disabled':''}>${sign}</button>`;
   return `<div class="actions"><button class="btn primary" data-act="out">Add spending</button></div>
-  <div class="actions"><button class="btn" data-act="bankFile">Upload bank statement</button></div>
+  <div class="actions">${feedLink('btn')}</div>
   <div class="weeknav" style="margin:12px 0">${arrow('monthBack','‹','Month before',ym<=first)}<div style="flex:1;text-align:center"><h2>${all?'All time':mName(ym)}</h2><button type="button" class="link" data-act="monthAll">${all?'Show one month':'Show all time'}</button></div>${arrow('monthOn','›','Month after',ym>=last)}</div>
   <section class="card"><h2><span>Spent</span><span>${gbp(total)}</span></h2>
   <p class="small muted" style="margin:6px 0 8px">Cash ${gbp(by('cash'))} · Bank ${gbp(by('bank'))}</p>
@@ -1740,6 +1741,7 @@ const SHEETS = {
     const c = cfg(), before = oldPaid();
     return form('Settings', `<h3>Starting money</h3><p class="small muted" style="margin:4px 0 0">What you held when these records began, plus anything paid to you since that was owed from before. Change it if your first count shows these were out of date.</p>`
       + `<div class="row2">${money$('bank','Bank (£)',plain(c.bank+before.bank))}${money$('cash','Cash (£)',plain(c.cash+before.cash))}</div>${field('startDate','Records start',c.startDate,'type="date"')}<h3 style="margin:16px 0 4px">After a payment</h3>${tick('thanks','Offer a thank-you message', c.thanks!==false)}${area('thanksText','First line. {amount} becomes what they paid.', c.thanksText || THANKS)}${area('thanksOwed','Second line, only if they still owe. {owed} becomes what is left. Empty it to leave the line out.', c.thanksOwed ?? OWING)}`, 'Save settings')
+      + feedSettings()
       + '<div class="actions" style="margin-top:14px"><button class="btn" data-act="myDetails">My details on invoices</button></div>'
       + (S.dl ? '<div class="actions"><button class="btn" data-dl="all">Download everything</button></div>' : '')
       + (S.acct?.html() || '');
@@ -1747,6 +1749,7 @@ const SHEETS = {
 };
 
 SHEETS.bank = bankSheet;
+SHEETS.feedSetup = feedSetupSheet;
 function drawSheet(){ $('#sheet').innerHTML = SHEETS[S.sheet.name](S.sheet.args); afterDraw(); }
 // screens you can come back to; a filled-in form is not one of them
 const HUBS = ['bank','job','day','cust','merge','booking','quote','buyItem','invoice','unmarked','settings','count'];
@@ -1950,7 +1953,7 @@ function bankMatch(rows, seen, names){
   const known = bankKnown(h => h!=='cash');
   for (const m of list(S.moves)) if (since(m.date)) known.push({date:m.date, a:m.to==='bank'?m.amount:-m.amount, how:'bank', type:m.to==='bank'?'in':'out', name:'', ref:null});
   const used = new Set(), found = new Map();
-  const order = rows.map((r,i) => i).sort((a,b) => (seen.has(rows[b].h)-seen.has(rows[a].h)) || rows[a].d.localeCompare(rows[b].d));
+  const order = rows.map((r,i) => i).sort((a,b) => (isSeen(rows[b], seen)-isSeen(rows[a], seen)) || rows[a].d.localeCompare(rows[b].d));
   const theirs = e => e.type==='payment' || e.type==='deposit';
   const may = (r, e, named) => named ? theirs(e) && onLine(r.x, e.name) : !(r.a>0 && theirs(e) && !onLine(r.x, e.name) && names.some(n => onLine(r.x, n)));
   const single = named => { for (const i of order) {
@@ -1992,17 +1995,19 @@ function bankGuess(r, rules, folk){
   return {};
 }
 let bankView = new Map();
-function bankSheet(a){
+/* a payment from the feed goes by two names; either one shows it was dealt with */
+const isSeen = (r, seen) => seen.has(r.h) || (!!r.k && seen.has(r.k));
+function bankSort(a){
   const state = S.settings.get('bank') || {}, seen = new Set(state.seen||[]), rules = state.rules || {};
   const rows = a.rows.map((r,i) => ({...r, i})).filter(r => since(r.d)), early = a.rows.length-rows.length;
   const folk = [...people().values()].map(p => ({...p, due:dueOf(p.key)})).sort((x,y) => (y.due>0)-(x.due>0) || x.name.localeCompare(y.name));
   const {found, spare} = bankMatch(a.rows, seen, folk.map(p => p.name)), cash = bankKnown(h => h==='cash'), cashUsed = new Set(), spareUsed = new Set();
-  bankView = new Map();
+  const view = new Map();
   const todo = [], have = [], done = [];
   for (const r of [...rows].sort((x,y) => x.d.localeCompare(y.d))) {
     const m = found.get(r.i), v = {have:m||null};
-    bankView.set(r.i, v);
-    if (seen.has(r.h)) { done.push(r); continue; }
+    view.set(r.i, v);
+    if (isSeen(r, seen)) { done.push(r); continue; }
     if (m) { v.guess = {k:'have', why:m.map(knownText).join(' and ')}; have.push(r); continue; }
     const near = (list, taken) => list.findIndex((e,n) => !taken.has(n) && e.a===r.a && daysApart(e.date,r.d)<=4);
     const other = near(spare, spareUsed), k = near(cash, cashUsed);
@@ -2012,10 +2017,15 @@ function bankSheet(a){
     else v.guess = bankGuess(r, rules, folk);
     todo.push(r);
   }
+  return {rows, early, folk, todo, have, done, view, seen};
+}
+function bankSheet(a){
+  const {rows, early, folk, todo, have, done, view, seen} = bankSort(a);
+  bankView = view;
   const opt = (value, text, sel) => `<option value="${esc(value)}" ${value===sel?'selected':''}>${esc(text)}</option>`;
   const line = r => {
     const v = bankView.get(r.i), g = v.guess || {}, i = r.i, name = payee(r.x);
-    const choices = [['', seen.has(r.h)?'Leave as it is':'Choose…'], ...(v.have?[['have','Already in the app']]:[]), ...(v.cash?[['tobank','Same one, it went to the bank']]:[]), ...(r.a>0?BANK_IN:BANK_OUT)];
+    const choices = [['', isSeen(r, seen)?'Leave as it is':'Choose…'], ...(v.have?[['have','Already in the app']]:[]), ...(v.cash?[['tobank','Same one, it went to the bank']]:[]), ...(r.a>0?BANK_IN:BANK_OUT)];
     return `<div class="bankline" data-bank="${i}"><div class="bankhead"><span><b dir="auto">${esc(name)}</b><small>${esc(dShort(r.d))}</small></span><b class="${r.a>0?'good':''}">${r.a>0?'+':'−'}${gbp(Math.abs(r.a))}</b></div>`
       + (r.x!==name ? `<p class="small muted bankraw" dir="auto">${esc(r.x.slice(0,110))}</p>` : '')
       + (g.why ? `<p class="small muted bankraw" dir="auto">${esc(g.why)}</p>` : '')
@@ -2025,12 +2035,19 @@ function bankSheet(a){
       + (r.a<0 ? `<div id="bc${i}box" hidden><label class="f" for="bc${i}">Which category?<select id="bc${i}" name="bc${i}">${opt('','Choose…',g.cat||'')}${myCats().map(c => opt(c, catName(c), g.cat||'')).join('')}</select></label></div>` : '')
       + '</div>';
   };
-  const dates = rows.map(r => r.d).sort(), now = pots().bank;
-  let top = `<p class="small muted" style="margin:0">${rows.length} ${rows.length===1?'line':'lines'}, ${dShort(dates[0])} to ${dShort(dates[dates.length-1])}.${early?' '+early+' from before your records start left out.':''}${a.bad?` <span class="bad">${a.bad} ${a.bad===1?'line':'lines'} could not be read.</span>`:''} Money your starting figures already counted should be marked Not for the app.</p>`;
-  if (a.close && since(a.close.d)) top += `<section class="card"><div class="kv" style="border-top:0"><span>Bank on the statement, ${dShort(a.close.d)}</span><b>${gbp(a.close.b)}</b></div><div class="kv"><span>Bank in the app now</span><b>${gbp(now)}</b></div><div class="kv sum"><span>Difference</span><b>${a.close.b===now ? '<span class="good">✓ matches</span>' : gbp(Math.abs(a.close.b-now))}</b></div></section>`;
+  const dates = rows.map(r => r.d).sort(), now = pots().bank, title = a.feed ? 'Your bank' : 'Bank statement';
+  const one = a.feed ? 'payment' : 'line';
+  let top = '<p class="small muted" style="margin:0">';
+  if (a.feed) top += `${a.checked ? 'Checked '+feedWhen(a.checked)+'.' : ''}${feedWhen(a.read) ? ' Lunch Flow last read your bank '+feedWhen(a.read)+'.' : ''} A payment can take up to a day to show here. `;
+  if (rows.length) top += `${rows.length} ${rows.length===1?one:one+'s'}, ${dShort(dates[0])} to ${dShort(dates[dates.length-1])}.${early?' '+early+' from before your records start left out.':''}`;
+  if (a.bad) top += ` <span class="bad">${a.bad} ${a.bad===1?one:one+'s'} could not be read.</span>`;
+  if (todo.length) top += ' Money your starting figures already counted should be marked Not for the app.';
+  top += '</p>';
+  if (a.close && since(a.close.d)) top += `<section class="card"><div class="kv" style="border-top:0"><span>${a.feed ? 'Your bank balance' : 'Bank on the statement'}, ${dShort(a.close.d)}</span><b>${gbp(a.close.b)}</b></div><div class="kv"><span>Bank in the app now</span><b>${gbp(now)}</b></div><div class="kv sum"><span>Difference</span><b>${a.close.b===now ? '<span class="good">✓ matches</span>' : gbp(Math.abs(a.close.b-now))}</b></div></section>`;
   const part = (title, rs, open) => !rs.length ? '' : open ? `<h3>${title}</h3>${rs.map(line).join('')}` : `<details class="bankmore"><summary>${title}: ${rs.length}</summary>${rs.map(line).join('')}</details>`;
   const body = top + (todo.length ? part('To sort', todo, true) : '<p class="verdict">Nothing new to sort.</p>') + part('Already in the app', have, false) + part('Dealt with before', done, false) + '<p class="small muted" id="bcount" style="margin:12px 0 0"></p>';
-  return rows.length ? form('Bank statement', body) : head('Bank statement') + '<p>Everything on this statement is from before your records start.</p>';
+  if (rows.length) return form(title, body);
+  return head(title) + (a.feed ? top + '<p class="verdict">Nothing new to sort.</p>' : '<p>Everything on this statement is from before your records start.</p>');
 }
 function bankSync(f){
   let ready = 0, left = 0;
@@ -2082,11 +2099,11 @@ function bankSave(f){
       const key = payeeKey(r.x);
       if (key) rules[(r.a>0?'+':'-')+key] = {k, ...(k==='spend'?{cat:p.cat}:{}), ...(k==='cust'?{who:w.key}:{})};
     }
-    seen.add(r.h);
+    seen.add(r.h); if (r.k) seen.add(r.k);
   }
   write('settings', 'bank', {seen:[...seen], rules});
   drawSheet(); $('#sheet').scrollTop = 0;
-  toast(count ? `Added ${count} from your statement.` : 'Saved.');
+  toast(count ? `Added ${count} from your ${S.sheet.args.feed ? 'bank' : 'statement'}.` : 'Saved.');
 }
 function pickStatement(){
   const input = document.createElement('input');
@@ -2106,8 +2123,176 @@ function pickStatement(){
   input.click();
 }
 
+/* ---------- live bank feed ---------- */
+/* Lunch Flow reads the bank. Your own Google script holds its key and passes the payments to this app.
+   Standalone app only. Nothing is recorded by itself: new payments wait to be sorted, like a statement. */
+const FEED_EVERY = 6*36e5, FEED_RETRY = 30*60000;
+let feedBusy = false, feedTried = 0, feedFound = null;
+const feedCfg = () => S.settings.get('bankfeed') || {};
+const feedOn = () => !!(S.feed && feedCfg().url && feedCfg().account);
+const FEED_SAYS = {
+  address: "That isn't a script address. It starts https://script.google.com and ends /exec.",
+  offline: 'No signal. Try again when you have some.',
+  unreachable: "Couldn't reach your script. Check the address, and that Who has access is set to Anyone.",
+  signin: "The script didn't accept your sign-in. Copy the script from here again, paste it over the old one and deploy a new version.",
+  nokey: "The script hasn't got your Lunch Flow key. In the script, open Project Settings and add it under Script properties as LUNCHFLOW_KEY.",
+  'lunch 401': "Lunch Flow didn't accept the key. Check LUNCHFLOW_KEY in the script's Script properties.",
+  'lunch 403': "Lunch Flow turned that down. Check your plan or trial is still running.",
+  'lunch 404': "Lunch Flow no longer has that account. Connect it again from Settings.",
+  'lunch 429': 'Your bank has had enough checks for now. Try again later.',
+  'lunch 503': "Your bank isn't answering Lunch Flow just now. Try again later."
+};
+const feedWhy = e => FEED_SAYS[e] || "Couldn't check your bank ("+String(e).slice(0,140)+').';
+const feedDay = d => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+function feedWhen(iso){
+  const d = new Date(iso||'');
+  if (isNaN(d)) return '';
+  const day = feedDay(d);
+  return (day===today() ? 'today' : day===shift(today(),-1) ? 'yesterday' : dShort(day))+' at '+pad(d.getHours())+':'+pad(d.getMinutes());
+}
+/* Lunch Flow's payments as statement lines, leaving out what has been dealt with. Money out is a minus amount */
+function feedRows(payments, seen){
+  const alike = new Map(), rows = []; let bad = 0;
+  for (const t of payments) {
+    if (String(t.isPending)==='true') continue;   /* not through the bank yet */
+    const d = bankDate(String(t.date||'').slice(0,10)), a = Math.round(Number(t.amount)*100);
+    if (!d || !Number.isFinite(a) || (t.currency && t.currency!=='GBP')) { bad++; continue; }
+    if (!a) continue;
+    const who = cellText(t.merchant), more = cellText(t.description);
+    const x = [who, more.toLowerCase()===who.toLowerCase() ? '' : more].filter(Boolean).join(', ') || 'Bank payment';
+    const mark = 'feed|'+[d, a, x].join('|'), id = String(t.id??'');
+    if (!alike.has(mark)) alike.set(mark, []);
+    alike.get(mark).push({d, a, t:'', x, b:null, h: id ? 'f'+bankHash(id)+id.slice(-12) : ''});
+  }
+  /* A payment is known by the bank's own number. The number can change (a renewed link), so each one dealt with
+     is also remembered by what it says, counted: two identical payments in a day stay two payments */
+  for (const [mark, group] of alike) {
+    const base = bankHash(mark), key = n => base+(n>1?'.'+n:'');
+    let dealt = 0;
+    for (let n=1; n<=30; n++) if (seen.has(key(n))) dealt++;
+    let renumbered = dealt - group.filter(r => r.h && seen.has(r.h)).length, n = 1;
+    for (const r of group) {
+      if (r.h && seen.has(r.h)) continue;
+      if (renumbered>0) { renumbered--; continue; }
+      while (seen.has(key(n))) n++;
+      rows.push({...r, h:r.h||key(n), k:key(n)}); n++;
+    }
+  }
+  return {rows, bad};
+}
+/* far enough back to catch a payment that arrived late, and everything since the last check */
+function feedFrom(){
+  const floor = cfg().startDate, last = new Date(feedCfg().checked||'');
+  let from = shift(today(), isNaN(last) ? -89 : -45);
+  if (!isNaN(last) && shift(feedDay(last),-7) < from) from = shift(feedDay(last),-7);
+  return from>floor ? from : floor;
+}
+async function feedCheck(){
+  const c = feedCfg(), from = feedFrom();
+  const got = await S.feed.ask(c.url, {do:'feed', account:c.account, from});
+  if (got.error) throw new Error(got.error);
+  if (!Array.isArray(got.transactions)) throw new Error('unexpected reply');
+  const now = feedCfg();
+  if (now.url!==c.url || now.account!==c.account) return;   /* disconnected or changed while waiting */
+  const seen = new Set((S.settings.get('bank')||{}).seen||[]), {rows, bad} = feedRows(got.transactions, seen);
+  const older = (now.rows||[]).filter(r => r.d<from);
+  const bal = got.balance && got.balance.amount!=null && got.balance.amount!=='' ? Number(got.balance.amount) : NaN;
+  write('settings','bankfeed', {...now, checked:new Date().toISOString(), rows:[...older, ...rows].filter(r => !isSeen(r, seen)), bad,
+    close: Number.isFinite(bal) ? {d:today(), b:Math.round(bal*100)} : null, status:String(got.account?.status||''), read:String(got.account?.last_synced_at||'')});
+}
+/* on opening the app, and on coming back to it */
+async function feedAuto(){
+  if (!feedOn() || feedBusy || !isReady() || !navigator.onLine || document.hidden) return;
+  const last = Date.parse(feedCfg().checked||'') || 0;
+  if (Date.now()-last < FEED_EVERY || Date.now()-feedTried < FEED_RETRY) return;
+  feedBusy = true; feedTried = Date.now();
+  try { await feedCheck(); } catch (e) { console.warn('bank check', e.message); }
+  feedBusy = false;
+}
+const feedOpen = () => { const c = feedCfg(); openSheet('bank', {feed:true, rows:c.rows||[], close:c.close||null, bad:c.bad||0, checked:c.checked||'', read:c.read||''}); };
+async function feedNow(){
+  if (!feedOn() || feedBusy) return;
+  const was = S.sheet, last = Date.parse(feedCfg().checked||'') || 0;
+  if (Date.now()-last > 60000) {
+    feedBusy = true; showToast('Checking your bank…');
+    let why = '';
+    try { await feedCheck(); } catch (e) { why = feedWhy(e.message); }
+    feedBusy = false;
+    if (why) return showToast(why);
+    $('#toast').hidden = true;
+  }
+  /* don't pull a form out from under someone who has moved on */
+  if (S.sheet!==was) return showToast('Your bank has been checked.');
+  closeSheet(); feedOpen();
+}
+const feedWaiting = () => feedCfg().rows?.length ? bankSort({rows:feedCfg().rows}).todo.length : 0;
+/* top of Home: only when there is something to do */
+function feedCard(){
+  if (!feedOn()) return '';
+  const c = feedCfg(), n = feedWaiting(), last = Date.parse(c.checked||'') || 0;
+  const broken = /expired|disconnect|revoked|error|requires/i.test(c.status||''), stale = last && Date.now()-last > 2*864e5;
+  return (n ? `<button class="btn primary" data-act="feedSee" style="width:100%;margin-bottom:12px">${n} bank ${n===1?'payment':'payments'} to sort</button>` : '')
+    + (broken ? '<p class="small bad" style="margin:0 0 12px">Your bank link needs renewing in Lunch Flow.</p>'
+      : stale ? `<button class="link need" data-act="feedNow">Bank not checked since ${dShort(feedDay(new Date(last)))}. Check now</button>` : '');
+}
+const feedLink = cls => feedOn() ? `<button class="${cls}" data-act="feedNow">Check my bank</button>` : `<button class="${cls}" data-act="bankFile">Upload bank statement</button>`;
+function feedSettings(){
+  if (!S.feed) return '';
+  const c = feedCfg(), button = (act, text, cls='') => `<div class="actions"><button type="button" class="btn ${cls}" data-act="${act}">${text}</button></div>`;
+  const title = '<h3 style="margin:16px 0 4px">Your bank</h3>';
+  if (!feedOn()) return title + '<p class="small muted" style="margin:0 0 8px">See new payments without downloading statements. Uses Lunch Flow, a paid service.</p>' + button('feedSetup','Connect my bank');
+  return title + `<p class="small" style="margin:4px 0 8px">Connected to <b dir="auto">${esc(c.name)}</b>. ${c.checked ? 'Last checked '+feedWhen(c.checked) : 'Not checked yet'}.</p>`
+    + button('feedNow','Check my bank') + button('bankFile','Upload a statement instead') + button('feedSetup','Change the connection') + button('feedOff','Disconnect','danger');
+}
+function feedSetupSheet(){
+  if (!S.feed) return head('Connect your bank');
+  const step = (title, text) => `<h3 style="margin:18px 0 4px">${title}</h3><p style="margin:0 0 8px">${text}</p>`;
+  const found = feedFound?.accounts;
+  return form('Connect your bank',
+    '<p class="small muted" style="margin:0">Easiest on your computer. You do this once.</p>'
+    + step('1. Lunch Flow', 'Sign up at lunchflow.app and start the free trial. Add a connection: choose UK Banks, then NatWest. Then create an API destination and copy its key (if it asks which accounts, pick NatWest). The key is shown only once.')
+    + step('2. The script', 'At script.google.com press New project. Delete what is there, paste this in, and press the save icon.')
+    + '<div class="actions"><button type="button" class="btn" data-act="feedCopy">Copy the script</button></div>'
+    + `<details class="bankmore" id="feedshow"><summary>Show the script</summary><textarea id="feedscript" rows="8" readonly spellcheck="false">${esc(S.feed.script())}</textarea></details>`
+    + step('3. The key', 'In the script, open Project Settings (the cog). Under Script properties press Add script property. Name it LUNCHFLOW_KEY, paste the key as its value, and save. Paste the key nowhere else.')
+    + step('4. Switch it on', "Press Deploy, then New deployment. For the type choose Web app. Execute as: Me. Who has access: Anyone. Press Deploy, then allow it. Google warns that it hasn't checked this app, because you made it yourself: press Advanced, then the Go to link. It says unsafe, but it is your own script.")
+    + step('5. Connect', 'Copy the Web app address it gives you, and paste it here.')
+    + field('feedurl','Web app address', feedFound?.url || feedCfg().url || '', 'inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"')
+    + (found ? `<label class="f" for="feedacc">Which account are you paid into?<select id="feedacc" name="feedacc">${found.map(a => `<option value="${esc(String(a.id))}">${esc(feedName(a))}</option>`).join('')}</select></label>` : ''),
+    found ? 'Use this account' : 'Connect');
+}
+const feedName = a => [a.institution_name, a.name].filter(Boolean).join(', ') || 'your bank';
+function feedCopy(){
+  const show = () => { $('#feedshow').open = true; $('#feedscript').focus(); $('#feedscript').select(); showToast('Copy the script from the box.'); };
+  if (!navigator.clipboard) return show();
+  navigator.clipboard.writeText(S.feed.script()).then(() => showToast('Script copied.'), show);
+}
+function feedSave(f){
+  const url = f.elements.feedurl.value.trim(), say = m => { const p = f.querySelector('.err'); if (p) p.textContent = m; };
+  if (!S.feed.valid(url)) return say(FEED_SAYS.address);
+  const picked = f.elements.feedacc && feedFound?.url===url && feedFound.accounts.find(a => String(a.id)===f.elements.feedacc.value);
+  if (picked) return feedUse(url, picked);
+  say('Connecting…');
+  const here = S.sheet;
+  S.feed.ask(url, {do:'accounts'}).then(got => {
+    if (S.sheet!==here) return;
+    if (got.error) return say(feedWhy(got.error));
+    const accounts = got.accounts || [];
+    if (!accounts.length) return say('Your script works, but Lunch Flow shows no bank account yet. Add NatWest in Lunch Flow, then press Connect again.');
+    if (accounts.length===1) return feedUse(url, accounts[0]);
+    feedFound = {url, accounts}; drawSheet();
+  }, e => say(feedWhy(e.message)));
+}
+function feedUse(url, a){
+  const now = feedCfg(), same = now.account===String(a.id);
+  write('settings','bankfeed', {url, account:String(a.id), name:feedName(a), ...(same ? {rows:now.rows||[], checked:now.checked||''} : {rows:[], checked:''})});
+  feedFound = null; feedTried = Date.now(); closeSheet(); feedNow();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) feedAuto(); });
+
 /* ---------- save handlers ---------- */
 function submit(f){
+  if (S.sheet.name==='feedSetup') return feedSave(f);
   if (S.sheet.name==='bank') return bankSave(f);
   const {name,args} = S.sheet, v = k => f.elements[k]?.value.trim() ?? '', on = k => !!f.elements[k]?.checked;
   const fail = m => { f.querySelector('.err').textContent = m; };
@@ -2529,6 +2714,11 @@ function onClick(e){
   if (d.act==='addToCat') return openSheet('out',{cat:S.cat});
   if (d.act==='spendList') return openPage('spending');
   if (d.act==='bankFile') return pickStatement();
+  if (d.act==='feedNow') return feedNow();
+  if (d.act==='feedSee') return feedOpen();
+  if (d.act==='feedSetup') { feedFound = null; return openSheet('feedSetup'); }
+  if (d.act==='feedCopy') return feedCopy();
+  if (d.act==='feedOff') { closeSheet(); write('settings','bankfeed',{}); return toast('Disconnected. Cancel in Lunch Flow too if you no longer want it.'); }
   if (d.act==='matList') return openPage('materials');
   if (d.act==='stockList') return openPage('stock');
   if (d.act==='pageBack') return leavePage();
@@ -2667,12 +2857,13 @@ async function start(){
   window.claude.use('downloads').then(d => S.dl = d);
   window.claude.use('share').then(x => { S.share = x; if (x) render(); });
   window.claude.use('account').then(x => S.acct = x);
+  window.claude.use('bankfeed').then(x => { S.feed = x; if (x) { render(); feedAuto(); } }, () => {});
   window.claude.use('mail').then(x => { S.mail = x; if (x) render(); }, () => {});
   for (const coll of COLLS) S.db.collection(coll).onSnapshot(snap => {
     S[coll] = new Map(snap.docs.map(d => [d.id, {...d.data(), id:d.id}]));
     S.ready[coll] = !snap.metadata.fromCache || S.ready[coll] === true;
     if (isReady()) clearTimeout(slow);
-    render(); doRestore();
+    render(); doRestore(); feedAuto();
   }, () => { S.failed = 'Your records stopped loading. Close the app and open it again.'; render(); });
 }
 if (window.claude?.hot?.ready) window.claude.hot.ready(boot); else boot(window.claude?.hot?.data);

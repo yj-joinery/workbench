@@ -40,7 +40,7 @@ for pkg, weights in [('barlow', [400, 500, 600]), ('barlow-semi-condensed', [600
 
 # 3. the standalone code
 colls = re.search(r"const COLLS = (\[[^\]]*\]);", html).group(1).replace("'", '"'); json.loads(colls)
-cmd = [str(W/'node_modules'/'.bin'/'esbuild'), str(W/'src'/'main.js'), '--bundle', '--format=iife', '--minify', '--target=es2020', '--charset=utf8',
+cmd = [str(W/'node_modules'/'.bin'/'esbuild'), str(W/'src'/'main.js'), '--bundle', '--format=iife', '--minify', '--target=es2020', '--charset=utf8', '--loader:.gs=text',
        f'--define:__COLLS__={colls}', '--define:process.env.NODE_ENV="production"', f'--outfile={out/"app.js"}', '--log-level=warning']
 if a.fake:
     cmd += [f'--alias:firebase/{m}={W/"test"/"fake"/(m+".js")}' for m in ('app', 'auth', 'firestore')]
