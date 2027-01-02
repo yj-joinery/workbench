@@ -145,14 +145,16 @@ const mail = makeMail(window.GMAIL_CLIENT_ID);
 /* The user's own Google script holds the Lunch Flow key. The sign-in token only ever goes to a script.google.com address. */
 const SCRIPT_URL = /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+\/|macros\/)s\/[\w-]+\/exec$/;
 const bankfeed = {
-  script: () => BANK_SCRIPT.replace('__OWNER__', () => JSON.stringify(user.email)).replace('__APPKEY__', () => JSON.stringify(config.apiKey)),
+  script: () => BANK_SCRIPT.replace('__OWNER__', () => JSON.stringify(user.email)).replace('__APPKEY__', () => JSON.stringify(config.apiKey)).replace('__PROJECT__', () => JSON.stringify(config.projectId)),
   valid: url => SCRIPT_URL.test(url),
   async ask(url, what) {
     if (!SCRIPT_URL.test(url)) throw new Error('address');
     try {
       const token = await user.getIdToken();
+      /* to check by itself the script needs to stay signed in, so that one request hands it the lasting sign-in too */
+      const lasting = what.do === 'auto' ? { refresh: user.refreshToken } : {};
       /* sent as plain text: Google scripts don't answer the browser's advance check that a JSON type would set off */
-      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...what, token }), signal: AbortSignal.timeout(45000) });
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...what, ...lasting, token }), signal: AbortSignal.timeout(45000) });
       return await r.json();
     } catch (e) { console.warn(e); throw new Error(navigator.onLine ? 'unreachable' : 'offline'); }
   }
