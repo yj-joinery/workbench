@@ -160,6 +160,42 @@ const bankfeed = {
   }
 };
 
+/* ---------- notifications on this device ---------- */
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const keyBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function subscribed() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+bankfeed.push = {
+  async state() {
+    if (!canPush()) return 'none';
+    if (Notification.permission === 'denied') return 'blocked';
+    return Notification.permission === 'granted' && await subscribed() ? 'on' : 'off';
+  },
+  /* the permission question has to be the first thing after the tap */
+  async on(url) {
+    if (await Notification.requestPermission() !== 'granted') throw new Error('blocked');
+    const got = await bankfeed.ask(url, { do: 'pushKey' });
+    if (!got.key) throw new Error(got.error || 'noaccount');
+    const reg = await navigator.serviceWorker.ready;
+    const key = keyBytes(got.key);
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && String(new Uint8Array(sub.options.applicationServerKey || [])) !== String(key)) { await sub.unsubscribe(); sub = null; }
+    sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    reg.active?.postMessage('push-test');
+    const added = await bankfeed.ask(url, { do: 'pushAdd', endpoint: sub.endpoint });
+    if (!added.push) { await sub.unsubscribe(); throw new Error(added.error || 'noaccount'); }
+  },
+  async off(url) {
+    const sub = await subscribed();
+    if (!sub) return;
+    const endpoint = sub.endpoint;
+    await sub.unsubscribe();
+    try { await bankfeed.ask(url, { do: 'pushDrop', endpoint }); } catch (e) { console.warn(e); }   /* the script drops it anyway when it finds it gone */
+  }
+};
+
 /* ---------- account and backups (shown under Settings) ---------- */
 const account = {
   html: () => `<div id="folderbox">${folderPart()}</div><h3 style="margin-top:20px">Backup and sign-in</h3>

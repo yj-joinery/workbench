@@ -12,3 +12,20 @@ self.addEventListener('fetch', e => {
     return (await cache.match(key, { ignoreSearch: true })) || fetch(e.request);
   })());
 });
+
+/* A notification from your Google script. It arrives with nothing in it, so the words are here */
+let testUntil = 0;
+self.addEventListener('message', e => { if (e.data === 'push-test') testUntil = Date.now() + 60000; });
+self.addEventListener('push', e => {
+  const test = Date.now() < testUntil;
+  testUntil = 0;
+  e.waitUntil(self.registration.showNotification('Workbench', {
+    body: test ? 'Notifications are on.' : 'New bank payments to check.', icon: 'logo-192.png', tag: 'bank', renotify: true }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(all => {
+    const open = all.find(c => c.url.startsWith(self.registration.scope));
+    return open ? open.focus() : self.clients.openWindow('./');
+  }));
+});

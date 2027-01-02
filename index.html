@@ -2273,6 +2273,36 @@ async function feedNow(){
   closeSheet(); feedOpen();
 }
 const feedWaiting = () => feedCfg().rows?.length ? bankSort({rows:feedCfg().rows}).todo.length : 0;
+/* a notification on this device when there are payments to check. Each device is switched on separately */
+let feedPush = '', feedPushWhy = '';
+const feedPushSays = e => e==='blocked' ? "Notifications weren't allowed."
+  : e==='noaccount' ? feedKeepSays(e)
+  : /^push /.test(e) ? "The notification couldn't be sent ("+e.slice(5)+').'
+  : e==='signin' || e==='offline' || e==='unreachable' ? feedWhy(e)
+  : "Couldn't turn notifications on ("+String(e).slice(0,140)+').';
+function feedPushHtml(){
+  const button = (act, text) => `<div class="actions"><button type="button" class="btn" data-act="${act}">${text}</button></div>`;
+  const note = text => `<p class="small muted" style="margin:8px 0">${text}</p>`;
+  const why = feedPushWhy ? `<p class="small bad" style="margin:8px 0">${esc(feedPushWhy)}</p>` : '';
+  if (feedPush==='on') return note('This device gets a notification when there are payments to check.') + why + button('feedPushOff','Turn notifications off');
+  if (feedPush==='off') return why + button('feedPushOn','Notify me of new payments');
+  if (feedPush==='blocked') return note("Notifications are blocked for Workbench on this device. Allow them in your phone or computer's settings, then come back here.");
+  return '';
+}
+function feedPushDraw(){ const box = $('#feedpush'); if (box) box.innerHTML = feedPushHtml(); }
+function feedPushLook(){
+  if (S.feed?.push) S.feed.push.state().then(s => { feedPush = s; feedPushDraw(); }, e => console.warn('notifications', e.message));
+}
+async function feedPushSet(on){
+  const url = feedCfg().url, box = $('#feedpush button');
+  if (box) box.disabled = true;
+  feedPushWhy = '';
+  try { await (on ? S.feed.push.on(url) : S.feed.push.off(url)); showToast(on ? 'Notifications are on. A test one is on its way.' : 'Notifications are off on this device.'); }
+  catch (e) { feedPushWhy = feedPushSays(e.message); showToast(feedPushWhy); }
+  feedPushLook();
+  if (on) feedKeep(true);
+}
+
 /* top of Home: only when there is something to do */
 function feedCard(){
   if (!feedOn()) return '';
@@ -2287,9 +2317,11 @@ function feedSettings(){
   if (!S.feed) return '';
   const c = feedCfg(), button = (act, text, cls='') => `<div class="actions"><button type="button" class="btn ${cls}" data-act="${act}">${text}</button></div>`;
   const title = '<h3 style="margin:16px 0 4px">Your bank</h3>';
+  if (feedOn()) feedPushLook();
   if (!feedOn()) return title + '<p class="small muted" style="margin:0 0 8px">See new payments without downloading statements. Uses Lunch Flow, a paid service.</p>' + button('feedSetup','Connect my bank');
   return title + `<p class="small" style="margin:4px 0 8px">Connected to <b dir="auto">${esc(c.name)}</b>. ${c.checked ? 'Last checked '+feedWhen(c.checked) : 'Not checked yet'}.</p>`
     + `<p class="small muted" id="feedkeep" style="margin:0 0 8px">${esc(feedKeepLine())}</p>`
+    + `<div id="feedpush">${feedPushHtml()}</div>`
     + button('feedNow','Check my bank') + button('bankFile','Upload a statement instead') + button('feedSetup','Change the connection') + button('feedOff','Disconnect','danger');
 }
 function feedSetupSheet(){
@@ -2767,6 +2799,8 @@ function onClick(e){
   if (d.act==='bankFile') return pickStatement();
   if (d.act==='feedNow') return feedNow();
   if (d.act==='feedSee') return feedOpen();
+  if (d.act==='feedPushOn') return feedPushSet(true);
+  if (d.act==='feedPushOff') return feedPushSet(false);
   if (d.act==='bankThank') { const t = S.sheet.args.thank[+d.n]; return openSheet('thanks', {amount:t.amount, cid:t.cid, customer:t.customer, entry:t}); }
   if (d.act==='feedSetup') { feedFound = null; return openSheet('feedSetup'); }
   if (d.act==='feedCopy') return feedCopy();
